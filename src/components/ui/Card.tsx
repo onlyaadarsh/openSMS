@@ -1,42 +1,35 @@
 import * as Haptics from 'expo-haptics';
 import React from 'react';
-import { Pressable, type StyleProp, StyleSheet, View, type ViewProps, type ViewStyle } from 'react-native';
-
-import { useTheme } from '@/theme';
+import { Pressable, type StyleProp, View, type ViewProps, type ViewStyle } from 'react-native';
 
 export interface CardProps extends ViewProps {
   elevated?: boolean;
   padding?: 'none' | 'sm' | 'md' | 'lg';
   onPress?: () => void;
   haptic?: boolean;
+  className?: string;
   style?: StyleProp<ViewStyle>;
 }
+
+const PAD_CLASSES = {
+  none: 'p-0',
+  sm: 'p-2.5',
+  md: 'p-4',
+  lg: 'p-5',
+} as const;
 
 export function Card({
   elevated = false,
   padding = 'md',
   onPress,
   haptic = true,
+  className = '',
   style,
   children,
   ...rest
 }: CardProps) {
-  const { theme } = useTheme();
-
-  const padMap = {
-    none: 0,
-    sm: theme.spacing.sm,
-    md: theme.spacing.lg,
-    lg: theme.spacing.xl,
-  };
-
-  const containerStyle: ViewStyle = {
-    backgroundColor: elevated ? theme.colors.surfaceElevated : theme.colors.surface,
-    borderColor: theme.colors.border,
-    borderWidth: 1,
-    borderRadius: theme.radius.lg,
-    padding: padMap[padding],
-  };
+  const surfaceClass = elevated ? 'bg-elevated' : 'bg-surface';
+  const baseClass = `${surfaceClass} border border-border rounded-2xl ${PAD_CLASSES[padding]} ${className}`;
 
   if (onPress) {
     return (
@@ -47,11 +40,8 @@ export function Card({
           }
           onPress();
         }}
-        style={({ pressed }) => [
-          containerStyle,
-          pressed && styles.pressed,
-          style,
-        ]}
+        className={`${baseClass} active:opacity-80`}
+        style={style}
         {...rest}>
         {children}
       </Pressable>
@@ -59,14 +49,8 @@ export function Card({
   }
 
   return (
-    <View style={[containerStyle, style]} {...rest}>
+    <View className={baseClass} style={style} {...rest}>
       {children}
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  pressed: {
-    opacity: 0.78,
-  },
-});

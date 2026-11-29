@@ -1,543 +1,1038 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import {
-  ArrowDownLeft,
-  ArrowUpRight,
-  ChevronRight,
-  Plus,
-  ShieldCheck,
-  Sparkles,
-  TrendingDown,
-  TrendingUp,
+  Check,
+  Mail,
+  MessageSquare,
+  Pin,
+  PinOff,
+  Search,
+  CheckSquare,
+  Star,
+  Trash2,
+  X,
 } from 'lucide-react-native';
-import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import React, {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useState,
+  useTransition,
+} from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  AppState,
+  FlatList,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AppText, Badge, Button, Sheet, SyncProgressOverlay } from '@/components';
 import {
-  AppText,
-  Badge,
-  Button,
-  Card,
-  CategoryIcon,
-  ManualMessageSheet,
-  SpendTrendChart,
-  TransactionDetailSheet,
-  TransactionRow,
-} from '@/components';
-import {
-  type DashboardSummary,
-  getDashboardSummary,
-  seedSampleDataset,
-  type TransactionDetailItem,
+  type ConversationThreadItem,
+  type FavoriteMessageItem,
+  INITIAL_THREAD_PAGE_SIZE,
+  type MessageFilterCategory,
+  markThreadsUnread,
+  prefetchChatThread,
+  setMessagesStarred,
+  THREAD_PAGE_STEP,
+  useLiveConversationThreads,
+  useLiveFavoriteMessages,
 } from '@/db';
-import { useAppStore, useFilterStore } from '@/store';
+import {
+  type BridgePermissionState,
+  deleteThreadsEverywhere,
+  drainPendingQueue,
+  getNativePermissionState,
+  markConversationRead,
+  resolveContactDisplayName,
+  runHistoricalBackfill,
+  useContactDirectory,
+} from '@/services';
+import { useAppStore } from '@/store';
 import { useTheme } from '@/theme';
-import { formatCurrency } from '@/utils/currency';
-import { formatMonthYear } from '@/utils/date';
+import { formatFullDate, formatShortDate, formatTimeOnly, startOfDayMs } from '@/utils/date';
+import { getContactInitials, normalizeThreadAddress } from '@/utils/phone';
 
-export default function DashboardScreen() {
+const BASE_FILTER_CHIPS: Array<{ id: MessageFilterCategory; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'personal', label: 'Personal' },
+  { id: 'finance', label: 'Finance' },
+  { id: 'otp', label: 'OTPs' },
+  { id: 'promo', label: 'Promotions' },
+];
+
+function formatThreadTime(ts: number, todayStart: number): string {
+  if (ts >= todayStart) return formatTimeOnly(ts);
+  if (ts >= todayStart - 86_400_000) return 'Yesterday';
+  return formatShortDate(ts);
+}
+
+interface FilterChipStripProps {
+  selectedFilter: MessageFilterCategory;
+  favCount: number;
+  primaryColor: string;
+  secondaryColor: string;
+  onSelect: (filter: MessageFilterCategory) => void;
+}
+
+const FilterChipStrip = memo(function FilterChipStrip({
+  selectedFilter,
+  favCount,
+  primaryColor,
+  secondaryColor,
+  onSelect,
+}: FilterChipStripProps) {
+  const chips = useMemo(
+    () =>
+      favCount > 0 || selectedFilter === 'fav'
+        ? [...BASE_FILTER_CHIPS, { id: 'fav' as const, label: `Fav (${favCount})` }]
+        : BASE_FILTER_CHIPS,
+    [favCount, selectedFilter]
+  );
+
+  return (
+    <View className="pb-2">
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}>
+        {chips.map((chip) => {
+          const active = selectedFilter === chip.id;
+          return (
+            <Pressable
+              key={chip.id}
+              onPress={() => onSelect(chip.id)}
+              className={`flex-row items-center gap-1.5 rounded-full border px-3.5 py-1.5 active:opacity-75 ${
+                active ? 'border-accent bg-accentMuted' : 'border-border bg-surface'
+              }`}>
+              {chip.id === 'fav' ? (
+                <Star
+                  size={12}
+                  color={active ? primaryColor : secondaryColor}
+                  fill={active ? primaryColor : 'transparent'}
+                />
+              ) : null}
+              <AppText
+                variant="caption"
+                weight="600"
+                colorRole={active ? 'accent' : 'secondary'}>
+                {chip.label}
+              </AppText>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+});
+
+interface ThreadRowItemProps {
+  threadAddress: string;
+  displayName: string;
+  initials: string;
+  timeLabel: string;
+  preview: string;
+  isUnread: boolean;
+  isPinned: boolean;
+  selectMode: boolean;
+  isSelected: boolean;
+  primaryColor: string;
+  onPrimaryColor: string;
+  onPress: (threadAddress: string, displayName: string) => void;
+  onLongPress: (
+    threadAddress: string,
+    displayName: string,
+    isUnread: boolean,
+    isPinned: boolean
+  ) => void;
+}
+
+const ThreadRowItem = memo(function ThreadRowItem({
+  threadAddress,
+  displayName,
+  initials,
+  timeLabel,
+  preview,
+  isUnread,
+  isPinned,
+  selectMode,
+  isSelected,
+  primaryColor,
+  onPrimaryColor,
+  onPress,
+  onLongPress,
+}: ThreadRowItemProps) {
+  return (
+    <Pressable
+      onPress={() => onPress(threadAddress, displayName)}
+      onLongPress={() => onLongPress(threadAddress, displayName, isUnread, isPinned)}
+      delayLongPress={260}
+      className={`flex-row items-center gap-3.5 border-b border-border px-4 py-3.5 active:opacity-75 ${
+        isSelected ? 'bg-accentMuted/40' : ''
+      }`}>
+      {selectMode ? (
+        <View
+          className={`h-6 w-6 items-center justify-center rounded-full border ${
+            isSelected ? 'border-accent bg-accent' : 'border-borderStrong bg-surface'
+          }`}>
+          {isSelected ? <Check size={14} color={onPrimaryColor} strokeWidth={2.5} /> : null}
+        </View>
+      ) : null}
+
+      <View
+        className={`h-11 w-11 items-center justify-center rounded-full border ${
+          isUnread ? 'border-accent bg-accentMuted' : 'border-border bg-elevated'
+        }`}>
+        <AppText
+          variant="body"
+          weight="700"
+          colorRole={isUnread ? 'accent' : 'secondary'}>
+          {initials}
+        </AppText>
+      </View>
+
+      <View className="flex-1">
+        <View className="flex-row items-center justify-between gap-2">
+          <AppText
+            variant="body"
+            weight={isUnread ? '700' : '600'}
+            numberOfLines={1}
+            className="flex-1 text-[15px]">
+            {displayName}
+          </AppText>
+          <View className="flex-row items-center gap-1.5">
+            {isPinned ? <Pin size={12} color={primaryColor} /> : null}
+            <AppText
+              variant="caption"
+              colorRole={isUnread ? 'accent' : 'muted'}
+              weight={isUnread ? '600' : '400'}
+              tabular>
+              {timeLabel}
+            </AppText>
+          </View>
+        </View>
+
+        <View className="mt-0.5 flex-row items-center justify-between gap-3">
+          <AppText
+            variant="caption"
+            colorRole={isUnread ? 'primary' : 'secondary'}
+            weight={isUnread ? '500' : '400'}
+            numberOfLines={1}
+            className="flex-1 text-[13px]">
+            {preview}
+          </AppText>
+          {isUnread ? <View className="h-2.5 w-2.5 rounded-full bg-accent" /> : null}
+        </View>
+      </View>
+    </Pressable>
+  );
+});
+
+interface ThreadFeedProps {
+  appliedFilter: MessageFilterCategory;
+  threads: ConversationThreadItem[];
+  nameMap: Record<string, string>;
+  todayStart: number;
+  totalMessageCount: number;
+  isLoading: boolean;
+  isLoadingMore: boolean;
+  isBackgroundSyncing: boolean;
+  hasMore: boolean;
+  refreshing: boolean;
+  primaryColor: string;
+  onPrimaryColor: string;
+  mutedColor: string;
+  hasPermission: boolean;
+  pinnedSet: Set<string>;
+  selectMode: boolean;
+  selectedAddrs: Set<string>;
+  onRefresh: () => void;
+  onLoadMore: () => void;
+  onQuickSync: () => void;
+  onOpenThread: (threadAddress: string, displayName: string) => void;
+  onLongPressThread: (
+    threadAddress: string,
+    displayName: string,
+    isUnread: boolean,
+    isPinned: boolean
+  ) => void;
+}
+
+const ThreadFeed = memo(function ThreadFeed({
+  appliedFilter,
+  threads,
+  nameMap,
+  todayStart,
+  totalMessageCount,
+  isLoading,
+  isLoadingMore,
+  isBackgroundSyncing,
+  hasMore,
+  refreshing,
+  primaryColor,
+  onPrimaryColor,
+  mutedColor,
+  hasPermission,
+  pinnedSet,
+  selectMode,
+  selectedAddrs,
+  onRefresh,
+  onLoadMore,
+  onQuickSync,
+  onOpenThread,
+  onLongPressThread,
+}: ThreadFeedProps) {
+  const keyExtractor = useCallback((item: ConversationThreadItem) => item.threadAddress, []);
+
+  const renderThread = useCallback(
+    ({ item }: { item: ConversationThreadItem }) => {
+      const displayName = resolveContactDisplayName(item.threadAddress, nameMap);
+      const initials = getContactInitials(displayName || item.displayAddress);
+      const isUnread = item.unreadCount > 0;
+      const normAddr = normalizeThreadAddress(item.threadAddress) || item.threadAddress;
+      const isPinned = pinnedSet.has(normAddr);
+      const isSelected = selectMode && selectedAddrs.has(item.threadAddress);
+      const isOutbound = item.latestMessage.direction === 'outbound';
+      const hasMedia = Boolean(item.latestMessage.mediaUri);
+      const rawPreview = hasMedia
+        ? item.latestMessage.body === 'Photo attachment'
+          ? 'Photo'
+          : `Photo · ${item.latestMessage.body}`
+        : item.latestMessage.body;
+      const preview = isOutbound ? `You: ${rawPreview}` : rawPreview;
+
+      return (
+        <ThreadRowItem
+          threadAddress={item.threadAddress}
+          displayName={displayName}
+          initials={initials}
+          timeLabel={formatThreadTime(item.latestMessage.receivedAt, todayStart)}
+          preview={preview}
+          isUnread={isUnread}
+          isPinned={isPinned}
+          selectMode={selectMode}
+          isSelected={isSelected}
+          primaryColor={primaryColor}
+          onPrimaryColor={onPrimaryColor}
+          onPress={onOpenThread}
+          onLongPress={onLongPressThread}
+        />
+      );
+    },
+    [
+      nameMap,
+      todayStart,
+      pinnedSet,
+      selectMode,
+      selectedAddrs,
+      primaryColor,
+      onPrimaryColor,
+      onOpenThread,
+      onLongPressThread,
+    ]
+  );
+
+  if ((isLoading || (isBackgroundSyncing && totalMessageCount === 0)) && threads.length === 0) {
+    return (
+      <View className="flex-1 items-center justify-center px-6">
+        <ActivityIndicator size="small" color={primaryColor} />
+        {isBackgroundSyncing ? (
+          <AppText variant="caption" colorRole="secondary" className="mt-2.5 text-center">
+            Syncing recent messages in the background...
+          </AppText>
+        ) : null}
+      </View>
+    );
+  }
+
+  const filterLabel =
+    appliedFilter === 'otp'
+      ? 'OTP'
+      : BASE_FILTER_CHIPS.find((c) => c.id === appliedFilter)?.label ?? 'All';
+
+  return (
+    <FlatList
+      key={appliedFilter}
+      data={threads}
+      keyExtractor={keyExtractor}
+      renderItem={renderThread}
+      onEndReached={onLoadMore}
+      onEndReachedThreshold={0.8}
+      initialNumToRender={12}
+      maxToRenderPerBatch={10}
+      updateCellsBatchingPeriod={40}
+      windowSize={7}
+      removeClippedSubviews={Platform.OS === 'android'}
+      keyboardShouldPersistTaps="handled"
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          tintColor={primaryColor}
+        />
+      }
+      ListFooterComponent={
+        threads.length > 0 ? (
+          isLoadingMore ? (
+            <View className="flex-row items-center justify-center gap-2 py-4">
+              <ActivityIndicator size="small" color={mutedColor} />
+              <AppText variant="caption" colorRole="muted">
+                Loading more...
+              </AppText>
+            </View>
+          ) : hasMore ? (
+            <Pressable
+              onPress={onLoadMore}
+              className="items-center justify-center py-4 active:opacity-75">
+              <AppText variant="caption" weight="600" colorRole="accent">
+                Load more conversations
+              </AppText>
+            </Pressable>
+          ) : (
+            <View className="items-center justify-center py-4">
+              <AppText variant="caption" colorRole="muted">
+                Showing all {threads.length}{' '}
+                {appliedFilter === 'all' ? '' : `${filterLabel} `}
+                conversation{threads.length === 1 ? '' : 's'}
+              </AppText>
+            </View>
+          )
+        ) : undefined
+      }
+      contentContainerStyle={{
+        flexGrow: threads.length === 0 ? 1 : undefined,
+        paddingBottom: 24,
+      }}
+      ListEmptyComponent={
+        <View className="flex-1 items-center justify-center px-8 py-16">
+          <View className="h-14 w-14 items-center justify-center rounded-2xl border border-border bg-surface">
+            <MessageSquare size={24} color={mutedColor} strokeWidth={1.7} />
+          </View>
+          <AppText variant="subtitle" className="mt-4 text-center">
+            {totalMessageCount === 0
+              ? 'No messages synced yet'
+              : 'No conversations match your filter'}
+          </AppText>
+          <AppText
+            variant="body"
+            colorRole="secondary"
+            className="mt-1.5 text-center leading-[20px]">
+            {totalMessageCount === 0
+              ? 'Grant Default SMS or SMS/Notification access to view your real inbox messages and financial insights.'
+              : 'Try switching filter chips or clearing your search query.'}
+          </AppText>
+          {totalMessageCount === 0 ? (
+            <View className="mt-5 w-full max-w-[240px]">
+              <Button
+                label={hasPermission ? 'Sync Past SMS' : 'Grant Permissions'}
+                onPress={onQuickSync}
+                fullWidth
+              />
+            </View>
+          ) : null}
+        </View>
+      }
+    />
+  );
+});
+
+export default function MessagesScreen() {
   const { theme } = useTheme();
-  const dataVersion = useAppStore((s) => s.dataVersion);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
-  const setDemoSeeded = useAppStore((s) => s.setDemoSeeded);
-  const setCategoryId = useFilterStore((s) => s.setCategoryId);
+  const bumpMessageVersion = useAppStore((s) => s.bumpMessageVersion);
+  const setInitialBackfillDone = useAppStore((s) => s.setInitialBackfillDone);
+  const isBackgroundSyncing = useAppStore((s) => s.isBackgroundSyncing);
+  const pinnedThreads = useAppStore((s) => s.pinnedThreads);
+  const togglePinThread = useAppStore((s) => s.togglePinThread);
+  const setThreadsPinned = useAppStore((s) => s.setThreadsPinned);
+  const unpinThreads = useAppStore((s) => s.unpinThreads);
+  const { nameMap, refresh: refreshContacts } = useContactDirectory();
 
-  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  // Separate immediate chip feedback from concurrent list updates to keep chip taps non-blocking.
+  const [selectedFilter, setSelectedFilter] = useState<MessageFilterCategory>('all');
+  const [appliedFilter, setAppliedFilter] = useState<MessageFilterCategory>('all');
+  const [pageSize, setPageSize] = useState(INITIAL_THREAD_PAGE_SIZE);
+  const [isFilterPending, startFilterTransition] = useTransition();
+
+  const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
+
   const [refreshing, setRefreshing] = useState(false);
-  const [selectedTxn, setSelectedTxn] = useState<TransactionDetailItem | null>(null);
-  const [showSimulate, setShowSimulate] = useState(false);
-  const [seeding, setSeeding] = useState(false);
+  const [perms, setPerms] = useState<BridgePermissionState | null>(null);
+  const [syncVisible, setSyncVisible] = useState(false);
+  const [syncProgress, setSyncProgress] = useState(0);
+  const [syncDone, setSyncDone] = useState(false);
 
-  const load = useCallback(async () => {
-    const data = await getDashboardSummary();
-    setSummary(data);
+  const [actionThread, setActionThread] = useState<{
+    threadAddress: string;
+    displayName: string;
+    isUnread: boolean;
+    isPinned: boolean;
+  } | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedAddrs, setSelectedAddrs] = useState<Set<string>>(() => new Set());
+
+  const { messages: favMessages, count: favCount, isLoading: favLoading } =
+    useLiveFavoriteMessages();
+
+  useEffect(() => {
+    if (appliedFilter === 'fav' && favCount === 0 && !favLoading) {
+      setSelectedFilter('all');
+      setAppliedFilter('all');
+    }
+  }, [appliedFilter, favCount, favLoading]);
+
+  const { threads, totalMessageCount, hasMore, isLoading, isLoadingMore } =
+    useLiveConversationThreads(
+      appliedFilter,
+      deferredSearch,
+      nameMap,
+      pageSize,
+      pinnedThreads
+    );
+
+  const pinnedSet = useMemo(() => new Set(pinnedThreads), [pinnedThreads]);
+  const todayStart = useMemo(() => startOfDayMs(Date.now()), [threads, favMessages]);
+
+  const filteredFavMessages = useMemo(() => {
+    if (appliedFilter !== 'fav') return [];
+    const q = deferredSearch.trim().toLowerCase();
+    if (!q) return favMessages;
+    return favMessages.filter((m) => {
+      const display = resolveContactDisplayName(m.threadAddress, nameMap).toLowerCase();
+      return (
+        display.includes(q) ||
+        m.sender.toLowerCase().includes(q) ||
+        m.body.toLowerCase().includes(q)
+      );
+    });
+  }, [appliedFilter, deferredSearch, favMessages, nameMap]);
+
+  const refreshStatus = useCallback(async () => {
+    const p = await getNativePermissionState();
+    setPerms((prev) => {
+      if (
+        prev &&
+        prev.nativeAvailable === p.nativeAvailable &&
+        prev.defaultSmsApp === p.defaultSmsApp &&
+        prev.readSms === p.readSms &&
+        prev.receiveSms === p.receiveSms &&
+        prev.sendSms === p.sendSms &&
+        prev.readContacts === p.readContacts &&
+        prev.postNotifications === p.postNotifications &&
+        prev.notificationAccess === p.notificationAccess
+      ) {
+        return prev;
+      }
+      return p;
+    });
   }, []);
 
   useEffect(() => {
-    load().catch(() => {});
-  }, [load, dataVersion]);
+    refreshStatus();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        refreshStatus();
+        refreshContacts();
+      }
+    });
+    return () => sub.remove();
+  }, [refreshStatus, refreshContacts]);
 
-  const onRefresh = async () => {
+  const handleSelectFilter = useCallback(
+    (nextFilter: MessageFilterCategory) => {
+      Haptics.selectionAsync().catch(() => {});
+      setSelectedFilter(nextFilter);
+      if (nextFilter === appliedFilter) return;
+      startFilterTransition(() => {
+        setAppliedFilter(nextFilter);
+        setPageSize(INITIAL_THREAD_PAGE_SIZE);
+      });
+    },
+    [appliedFilter, startFilterTransition]
+  );
+
+  const handleLoadMore = useCallback(() => {
+    if (!hasMore || isLoading || isLoadingMore) return;
+    setPageSize((prev) => prev + THREAD_PAGE_STEP);
+  }, [hasMore, isLoading, isLoadingMore]);
+
+  const handlePullRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await load();
-    } finally {
-      setRefreshing(false);
-    }
-  };
-
-  const handleSeedDemo = async () => {
-    setSeeding(true);
-    try {
-      await seedSampleDataset();
-      setDemoSeeded(true);
+      await drainPendingQueue();
+      if (perms?.readSms) {
+        await runHistoricalBackfill(7, undefined, 250);
+      }
       bumpDataVersion();
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     } finally {
-      setSeeding(false);
+      setTimeout(() => setRefreshing(false), 300);
     }
-  };
+  }, [perms?.readSms, bumpDataVersion]);
 
-  const handleCategoryPress = (categoryId: number) => {
+  const handleQuickSync = useCallback(async () => {
+    if (!perms?.readSms && !perms?.defaultSmsApp) {
+      router.push('/settings/permissions');
+      return;
+    }
+    setSyncProgress(0);
+    setSyncDone(false);
+    setSyncVisible(true);
+    try {
+      await runHistoricalBackfill(180, (processed, total) => {
+        if (total > 0) setSyncProgress((processed / total) * 100);
+      });
+      setInitialBackfillDone(Date.now());
+      bumpDataVersion();
+      setSyncProgress(100);
+      setSyncDone(true);
+    } catch {
+      setSyncVisible(false);
+    }
+  }, [perms?.readSms, perms?.defaultSmsApp, setInitialBackfillDone, bumpDataVersion]);
+
+  const exitSelectMode = useCallback(() => {
+    setSelectMode(false);
+    setSelectedAddrs(new Set());
+  }, []);
+
+  const toggleSelectThread = useCallback((threadAddress: string) => {
     Haptics.selectionAsync().catch(() => {});
-    setCategoryId(categoryId);
-    router.push('/(tabs)/ledger');
-  };
+    setSelectedAddrs((prev) => {
+      const next = new Set(prev);
+      if (next.has(threadAddress)) {
+        next.delete(threadAddress);
+      } else {
+        next.add(threadAddress);
+      }
+      return next;
+    });
+  }, []);
 
-  const delta = summary?.spendDeltaPercent ?? null;
-  const deltaImproved = delta !== null && delta <= 0;
+  const handleOpenThread = useCallback(
+    (threadAddress: string, displayName: string) => {
+      if (selectMode) {
+        toggleSelectThread(threadAddress);
+        return;
+      }
+      Haptics.selectionAsync().catch(() => {});
+      prefetchChatThread(threadAddress);
+      router.push({
+        pathname: '/chat/[address]',
+        params: {
+          address: encodeURIComponent(threadAddress),
+          name: displayName,
+        },
+      });
+    },
+    [selectMode, toggleSelectThread]
+  );
 
-  return (
-    <SafeAreaView
-      edges={['top']}
-      style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <View style={styles.topHeader}>
-        <View>
-          <View style={styles.brandRow}>
-            <AppText variant="title" weight="700">
-              openSMS
-            </AppText>
-            <View
-              style={[
-                styles.offlinePill,
-                {
-                  backgroundColor: theme.colors.surfaceElevated,
-                  borderColor: theme.colors.border,
-                },
-              ]}>
-              <ShieldCheck size={12} color={theme.colors.primary} />
-              <AppText variant="caption" colorRole="secondary" style={{ fontSize: 11 }}>
-                On-Device
+  const handleLongPressThread = useCallback(
+    (
+      threadAddress: string,
+      displayName: string,
+      isUnread: boolean,
+      isPinned: boolean
+    ) => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+      if (selectMode) {
+        toggleSelectThread(threadAddress);
+        return;
+      }
+      setActionThread({ threadAddress, displayName, isUnread, isPinned });
+    },
+    [selectMode, toggleSelectThread]
+  );
+
+  const confirmDeleteThreads = useCallback(
+    (addresses: string[], label: string) => {
+      if (addresses.length === 0) return;
+      Alert.alert(
+        addresses.length === 1 ? `Delete ${label}?` : `Delete ${addresses.length} conversations?`,
+        'Messages will be removed from openSMS and from your phone SMS inbox when openSMS is your default SMS app.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Delete',
+            style: 'destructive',
+            onPress: () => {
+              deleteThreadsEverywhere(addresses)
+                .then(() => {
+                  unpinThreads(addresses);
+                  exitSelectMode();
+                  bumpDataVersion();
+                })
+                .catch(() => {});
+            },
+          },
+        ]
+      );
+    },
+    [unpinThreads, exitSelectMode, bumpDataVersion]
+  );
+
+  const handleBulkMarkUnread = useCallback(async () => {
+    const targets = Array.from(selectedAddrs);
+    if (targets.length === 0) return;
+    Haptics.selectionAsync().catch(() => {});
+    await markThreadsUnread(targets);
+    exitSelectMode();
+    bumpMessageVersion();
+  }, [selectedAddrs, exitSelectMode, bumpMessageVersion]);
+
+  const allSelectedPinned = useMemo(() => {
+    if (selectedAddrs.size === 0) return false;
+    for (const addr of selectedAddrs) {
+      const norm = normalizeThreadAddress(addr) || addr;
+      if (!pinnedSet.has(norm)) return false;
+    }
+    return true;
+  }, [selectedAddrs, pinnedSet]);
+
+  const handleBulkPinToggle = useCallback(() => {
+    const targets = Array.from(selectedAddrs);
+    if (targets.length === 0) return;
+    Haptics.selectionAsync().catch(() => {});
+    setThreadsPinned(targets, !allSelectedPinned);
+    exitSelectMode();
+  }, [selectedAddrs, allSelectedPinned, setThreadsPinned, exitSelectMode]);
+
+  const handleSelectAllThreads = useCallback(() => {
+    Haptics.selectionAsync().catch(() => {});
+    if (selectedAddrs.size >= threads.length && threads.length > 0) {
+      setSelectedAddrs(new Set());
+      return;
+    }
+    setSelectedAddrs(new Set(threads.map((t) => t.threadAddress)));
+  }, [selectedAddrs.size, threads]);
+
+  const handleUnfavMessage = useCallback(
+    async (messageId: number) => {
+      Haptics.selectionAsync().catch(() => {});
+      await setMessagesStarred([messageId], false);
+      bumpMessageVersion();
+    },
+    [bumpMessageVersion]
+  );
+
+  const renderFavMessage = useCallback(
+    ({ item }: { item: FavoriteMessageItem }) => {
+      const displayName = resolveContactDisplayName(item.threadAddress, nameMap);
+      const initials = getContactInitials(displayName || item.sender);
+      const timeLabel = formatFullDate(item.receivedAt);
+
+      return (
+        <Pressable
+          onPress={() => handleOpenThread(item.threadAddress, displayName)}
+          className="border-b border-border px-4 py-3.5 active:opacity-75">
+          <View className="flex-row items-center gap-3">
+            <View className="h-10 w-10 items-center justify-center rounded-full border border-border bg-accentMuted">
+              <AppText variant="caption" weight="700" colorRole="accent">
+                {initials}
               </AppText>
             </View>
+            <View className="flex-1">
+              <View className="flex-row items-center justify-between gap-2">
+                <AppText variant="body" weight="700" numberOfLines={1} className="flex-1">
+                  {displayName}
+                </AppText>
+                <Pressable
+                  onPress={() => handleUnfavMessage(item.id)}
+                  hitSlop={10}
+                  accessibilityLabel="Remove from Fav"
+                  className="p-1 active:opacity-70">
+                  <Star
+                    size={16}
+                    color={theme.colors.primary}
+                    fill={theme.colors.primary}
+                  />
+                </Pressable>
+              </View>
+              <View className="flex-row items-center gap-2">
+                <AppText variant="caption" colorRole="muted" tabular>
+                  {timeLabel}
+                </AppText>
+                <Badge label={item.bucket.toUpperCase()} tone="neutral" />
+              </View>
+            </View>
           </View>
-          <AppText variant="caption" colorRole="muted" style={{ marginTop: 2 }}>
-            {formatMonthYear()} · Local SQLite Ledger
-          </AppText>
-        </View>
-
-        <Pressable
-          onPress={() => {
-            Haptics.selectionAsync().catch(() => {});
-            setShowSimulate(true);
-          }}
-          style={({ pressed }) => [
-            styles.simBtn,
-            {
-              backgroundColor: theme.colors.surface,
-              borderColor: theme.colors.border,
-              opacity: pressed ? 0.75 : 1,
-            },
-          ]}>
-          <Plus size={16} color={theme.colors.primary} strokeWidth={2} />
-          <AppText variant="caption" weight="600" colorRole="accent">
-            Test Alert
+          <AppText variant="body" colorRole="primary" className="mt-2 leading-[20px]">
+            {item.body}
           </AppText>
         </Pressable>
+      );
+    },
+    [nameMap, handleOpenThread, handleUnfavMessage, theme.colors.primary]
+  );
+
+  return (
+    <SafeAreaView edges={['top']} className="flex-1 bg-bg">
+      {/* Clean Header or Multi-Select Contextual Bar */}
+      {selectMode ? (
+        <View className="flex-row items-center justify-between px-4 pt-3 pb-2.5">
+          <View className="flex-row items-center gap-2.5">
+            <Pressable
+              onPress={exitSelectMode}
+              hitSlop={10}
+              className="h-8 w-8 items-center justify-center rounded-full border border-border bg-surface active:opacity-75">
+              <X size={16} color={theme.colors.text} />
+            </Pressable>
+            <AppText variant="subtitle" weight="700" tabular>
+              {selectedAddrs.size} selected
+            </AppText>
+          </View>
+          <Pressable
+            onPress={handleSelectAllThreads}
+            hitSlop={8}
+            className="rounded-full border border-border bg-surface px-3 py-1 active:opacity-75">
+            <AppText variant="caption" weight="600" colorRole="accent">
+              {selectedAddrs.size >= threads.length && threads.length > 0
+                ? 'Clear'
+                : 'Select all'}
+            </AppText>
+          </Pressable>
+        </View>
+      ) : (
+        <View className="px-4 pt-3 pb-2.5">
+          <AppText variant="title" weight="700">
+            Messages
+          </AppText>
+        </View>
+      )}
+
+      {/* Top Search Bar */}
+      <View className="px-4 pb-2">
+        <View className="h-[42px] flex-row items-center gap-2.5 rounded-xl border border-border bg-surface px-3.5">
+          <Search size={16} color={theme.colors.textMuted} />
+          <TextInput
+            value={search}
+            onChangeText={(nextText) => {
+              setSearch(nextText);
+              setPageSize(INITIAL_THREAD_PAGE_SIZE);
+            }}
+            placeholder={
+              appliedFilter === 'fav'
+                ? 'Search favorite messages...'
+                : 'Search messages, contacts, numbers...'
+            }
+            placeholderTextColor={theme.colors.textMuted}
+            className="flex-1 text-[14px] text-fg"
+          />
+          {search ? (
+            <Pressable
+              onPress={() => {
+                setSearch('');
+                setPageSize(INITIAL_THREAD_PAGE_SIZE);
+              }}
+              hitSlop={8}>
+              <X size={15} color={theme.colors.textMuted} />
+            </Pressable>
+          ) : null}
+        </View>
       </View>
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            tintColor={theme.colors.primary}
-          />
-        }
-        contentContainerStyle={styles.scrollContent}>
-        {/* Hero Metric Card */}
-        <Card padding="lg">
-          <View style={styles.heroTopRow}>
-            <AppText variant="label" colorRole="secondary">
-              MONTHLY SPEND
-            </AppText>
-            {delta !== null ? (
-              <View
-                style={[
-                  styles.deltaPill,
-                  {
-                    backgroundColor: deltaImproved
-                      ? theme.colors.positiveMuted
-                      : theme.colors.negativeMuted,
-                  },
-                ]}>
-                {deltaImproved ? (
-                  <TrendingDown size={12} color={theme.colors.positive} />
-                ) : (
-                  <TrendingUp size={12} color={theme.colors.negative} />
-                )}
-                <AppText
-                  variant="caption"
-                  weight="600"
-                  tabular
-                  style={{
-                    color: deltaImproved ? theme.colors.positive : theme.colors.negative,
-                    fontSize: 11,
-                  }}>
-                  {delta > 0 ? `+${delta}%` : `${delta}%`} vs last mo
-                </AppText>
-              </View>
-            ) : (
-              <Badge label="First tracked month" tone="neutral" />
-            )}
-          </View>
-
-          <AppText variant="hero" tabular style={{ marginTop: 8 }}>
-            {formatCurrency(summary?.monthSpend ?? 0)}
-          </AppText>
-
-          {/* Budget Progress Bar */}
-          {summary && summary.totalMonthlyBudget > 0 ? (
-            <View style={styles.budgetSection}>
-              <View style={styles.budgetLabels}>
-                <AppText variant="caption" colorRole="secondary" tabular>
-                  {formatCurrency(summary.budgetRemaining, { decimals: 0 })} remaining
-                </AppText>
-                <AppText variant="caption" colorRole="muted" tabular>
-                  {Math.round(summary.budgetUsedPercent)}% of{' '}
-                  {formatCurrency(summary.totalMonthlyBudget, { compact: true })} budget
-                </AppText>
-              </View>
-              <View
-                style={[
-                  styles.progressTrack,
-                  { backgroundColor: theme.colors.surfaceElevated },
-                ]}>
-                <View
-                  style={[
-                    styles.progressFill,
-                    {
-                      width: `${Math.min(100, summary.budgetUsedPercent)}%`,
-                      backgroundColor:
-                        summary.budgetUsedPercent >= 95
-                          ? theme.colors.negative
-                          : theme.colors.primary,
-                    },
-                  ]}
-                />
-              </View>
-            </View>
-          ) : null}
-
-          <View
-            style={[
-              styles.flowRow,
-              { borderTopColor: theme.colors.border },
-            ]}>
-            <View style={styles.flowItem}>
-              <ArrowDownLeft size={14} color={theme.colors.positive} />
-              <AppText variant="caption" colorRole="secondary">
-                Income
-              </AppText>
-              <AppText variant="caption" weight="600" tabular>
-                {formatCurrency(summary?.monthIncome ?? 0, { decimals: 0 })}
-              </AppText>
-            </View>
-            <View style={[styles.flowDivider, { backgroundColor: theme.colors.border }]} />
-            <View style={styles.flowItem}>
-              <ArrowUpRight size={14} color={theme.colors.textSecondary} />
-              <AppText variant="caption" colorRole="secondary">
-                Transactions
-              </AppText>
-              <AppText variant="caption" weight="600" tabular>
-                {summary?.transactionCount ?? 0}
-              </AppText>
-            </View>
-          </View>
-        </Card>
-
-        {/* Empty State CTA when no transactions exist yet */}
-        {summary && summary.recentTransactions.length === 0 ? (
-          <Card elevated padding="lg" style={{ gap: 12 }}>
-            <AppText variant="subtitle">No transactions tracked yet</AppText>
-            <AppText variant="body" colorRole="secondary">
-              Load realistic Indian bank & UPI sample messages, simulate an SMS alert, or grant
-              SMS/Notification permissions to backfill your history.
-            </AppText>
-            <View style={{ gap: 8, marginTop: 4 }}>
-              <Button
-                label="Load Sample Dataset"
-                icon={<Sparkles size={15} color={theme.colors.onPrimary} />}
-                onPress={handleSeedDemo}
-                loading={seeding}
-                fullWidth
-              />
-              <Button
-                label="Simulate Incoming SMS / UPI"
-                variant="secondary"
-                onPress={() => setShowSimulate(true)}
-                fullWidth
-              />
-            </View>
-          </Card>
-        ) : null}
-
-        {/* Daily Spend Trend Chart */}
-        {summary && summary.dailyTrend.length > 0 ? (
-          <SpendTrendChart points={summary.dailyTrend} />
-        ) : null}
-
-        {/* Top Categories Breakdown */}
-        {summary && summary.topCategories.length > 0 ? (
-          <Card padding="md">
-            <View style={styles.sectionHeader}>
-              <AppText variant="label" colorRole="secondary">
-                TOP CATEGORIES THIS MONTH
-              </AppText>
-              <Pressable onPress={() => router.push('/(tabs)/ledger')}>
-                <AppText variant="caption" weight="600" colorRole="accent">
-                  Insights
-                </AppText>
-              </Pressable>
-            </View>
-
-            <View style={{ gap: 14, marginTop: 12 }}>
-              {summary.topCategories.slice(0, 5).map((cat) => (
-                <Pressable
-                  key={cat.categoryId}
-                  onPress={() => handleCategoryPress(cat.categoryId)}
-                  style={({ pressed }) => [pressed && { opacity: 0.72 }]}>
-                  <View style={styles.catRowTop}>
-                    <View style={styles.catLabelLeft}>
-                      <View
-                        style={[
-                          styles.catDotIcon,
-                          { backgroundColor: `${cat.color}1A` },
-                        ]}>
-                        <CategoryIcon name={cat.icon} size={14} color={cat.color} />
-                      </View>
-                      <AppText variant="body" weight="500">
-                        {cat.name}
-                      </AppText>
-                      <AppText variant="caption" colorRole="muted" tabular>
-                        {cat.sharePercent}%
-                      </AppText>
-                    </View>
-                    <AppText variant="body" weight="600" tabular>
-                      {formatCurrency(cat.spent, { decimals: 0 })}
-                    </AppText>
-                  </View>
-                  <View
-                    style={[
-                      styles.catBarTrack,
-                      { backgroundColor: theme.colors.surfaceElevated },
-                    ]}>
-                    <View
-                      style={[
-                        styles.catBarFill,
-                        {
-                          width: `${Math.max(4, cat.sharePercent)}%`,
-                          backgroundColor: cat.color,
-                        },
-                      ]}
-                    />
-                  </View>
-                </Pressable>
-              ))}
-            </View>
-          </Card>
-        ) : null}
-
-        {/* Accounts Balance Strip */}
-        {summary && summary.accounts.length > 0 ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.accountsStrip}>
-            {summary.accounts.map((acct) => (
-              <Card key={acct.id} padding="md" style={styles.accountCard}>
-                <AppText variant="caption" colorRole="secondary" numberOfLines={1}>
-                  {acct.bankName}
-                </AppText>
-                <AppText variant="caption" colorRole="muted" tabular>
-                  {acct.type === 'credit_card' ? 'Card' : 'A/C'} ••{acct.last4Digits}
-                </AppText>
-                <AppText variant="subtitle" tabular style={{ marginTop: 8 }}>
-                  {acct.currentBalance !== null
-                    ? formatCurrency(acct.currentBalance, { decimals: 0 })
-                    : 'Synced'}
-                </AppText>
-              </Card>
-            ))}
-          </ScrollView>
-        ) : null}
-
-        {/* Recent Transactions */}
-        {summary && summary.recentTransactions.length > 0 ? (
-          <Card padding="md">
-            <View style={styles.sectionHeader}>
-              <AppText variant="label" colorRole="secondary">
-                RECENT TRANSACTIONS
-              </AppText>
-              <Pressable
-                onPress={() => router.push('/(tabs)/ledger')}
-                style={styles.viewAllBtn}>
-                <AppText variant="caption" weight="600" colorRole="accent">
-                  View all
-                </AppText>
-                <ChevronRight size={14} color={theme.colors.primary} />
-              </Pressable>
-            </View>
-
-            <View style={{ marginTop: 4 }}>
-              {summary.recentTransactions.map((txn, idx) => (
-                <TransactionRow
-                  key={txn.id}
-                  item={txn}
-                  onPress={setSelectedTxn}
-                  showDivider={idx < summary.recentTransactions.length - 1}
-                />
-              ))}
-            </View>
-          </Card>
-        ) : null}
-      </ScrollView>
-
-      <TransactionDetailSheet
-        transaction={selectedTxn}
-        visible={Boolean(selectedTxn)}
-        onClose={() => setSelectedTxn(null)}
+      {/* Category Filter Chips (shows Fav tab automatically when user stars >= 1 SMS) */}
+      <FilterChipStrip
+        selectedFilter={selectedFilter}
+        favCount={favCount}
+        primaryColor={theme.colors.primary}
+        secondaryColor={theme.colors.textSecondary}
+        onSelect={handleSelectFilter}
       />
 
-      <ManualMessageSheet
-        visible={showSimulate}
-        onClose={() => setShowSimulate(false)}
+      {/* Conversation List / Favorite Messages View */}
+      <View className={`flex-1 ${isFilterPending || isLoading ? 'opacity-80' : ''}`}>
+        {appliedFilter === 'fav' ? (
+          <FlatList
+            data={filteredFavMessages}
+            keyExtractor={(item) => String(item.id)}
+            renderItem={renderFavMessage}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              flexGrow: filteredFavMessages.length === 0 ? 1 : undefined,
+              paddingBottom: 24,
+            }}
+            ListEmptyComponent={
+              <View className="flex-1 items-center justify-center px-8 py-16">
+                <View className="h-14 w-14 items-center justify-center rounded-2xl border border-border bg-surface">
+                  <Star size={24} color={theme.colors.textMuted} strokeWidth={1.7} />
+                </View>
+                <AppText variant="subtitle" className="mt-4 text-center">
+                  No favorite messages
+                </AppText>
+                <AppText
+                  variant="body"
+                  colorRole="secondary"
+                  className="mt-1.5 text-center leading-[20px]">
+                  Press and hold messages inside any chat to add them to Favorites.
+                </AppText>
+              </View>
+            }
+          />
+        ) : (
+          <ThreadFeed
+            appliedFilter={appliedFilter}
+            threads={threads}
+            nameMap={nameMap}
+            todayStart={todayStart}
+            totalMessageCount={totalMessageCount}
+            isLoading={isLoading}
+            isLoadingMore={isLoadingMore}
+            isBackgroundSyncing={isBackgroundSyncing}
+            hasMore={hasMore}
+            refreshing={refreshing}
+            primaryColor={theme.colors.primary}
+            onPrimaryColor={theme.colors.onPrimary}
+            mutedColor={theme.colors.textMuted}
+            hasPermission={Boolean(perms?.readSms || perms?.defaultSmsApp)}
+            pinnedSet={pinnedSet}
+            selectMode={selectMode}
+            selectedAddrs={selectedAddrs}
+            onRefresh={handlePullRefresh}
+            onLoadMore={handleLoadMore}
+            onQuickSync={handleQuickSync}
+            onOpenThread={handleOpenThread}
+            onLongPressThread={handleLongPressThread}
+          />
+        )}
+      </View>
+
+      {/* Multi-Select Bottom Action Bar */}
+      {selectMode ? (
+        <View className="flex-row items-center justify-around border-t border-border bg-surface px-3 py-2.5">
+          <Pressable
+            onPress={handleBulkMarkUnread}
+            disabled={selectedAddrs.size === 0}
+            className="items-center gap-1 px-4 py-1.5 active:opacity-75 disabled:opacity-40">
+            <Mail size={18} color={theme.colors.text} />
+            <AppText variant="caption" weight="600">
+              Unread
+            </AppText>
+          </Pressable>
+
+          <Pressable
+            onPress={handleBulkPinToggle}
+            disabled={selectedAddrs.size === 0}
+            className="items-center gap-1 px-4 py-1.5 active:opacity-75 disabled:opacity-40">
+            {allSelectedPinned ? (
+              <PinOff size={18} color={theme.colors.text} />
+            ) : (
+              <Pin size={18} color={theme.colors.text} />
+            )}
+            <AppText variant="caption" weight="600">
+              {allSelectedPinned ? 'Unpin' : 'Pin'}
+            </AppText>
+          </Pressable>
+
+          <Pressable
+            onPress={() => confirmDeleteThreads(Array.from(selectedAddrs), 'conversations')}
+            disabled={selectedAddrs.size === 0}
+            className="items-center gap-1 px-4 py-1.5 active:opacity-75 disabled:opacity-40">
+            <Trash2 size={18} color={theme.colors.negative} />
+            <AppText variant="caption" weight="600" colorRole="negative">
+              Delete
+            </AppText>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {/* Conversation Long-Press Action Drawer */}
+      <Sheet
+        visible={Boolean(actionThread)}
+        onClose={() => setActionThread(null)}
+        title={actionThread?.displayName || 'Conversation'}
+        subtitle={actionThread?.threadAddress}
+        scrollable={false}>
+        {actionThread ? (
+          <View className="gap-2 pb-2">
+            <Pressable
+              onPress={async () => {
+                const target = actionThread;
+                setActionThread(null);
+                Haptics.selectionAsync().catch(() => {});
+                if (target.isUnread) {
+                  await markConversationRead(target.threadAddress);
+                } else {
+                  await markThreadsUnread([target.threadAddress]);
+                }
+                bumpMessageVersion();
+              }}
+              className="flex-row items-center gap-3 rounded-2xl border border-border bg-elevated px-4 py-3.5 active:opacity-75">
+              <Mail size={18} color={theme.colors.primary} />
+              <AppText variant="body" weight="600">
+                {actionThread.isUnread ? 'Mark as read' : 'Mark as unread'}
+              </AppText>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                const target = actionThread;
+                setActionThread(null);
+                Haptics.selectionAsync().catch(() => {});
+                togglePinThread(target.threadAddress);
+              }}
+              className="flex-row items-center gap-3 rounded-2xl border border-border bg-elevated px-4 py-3.5 active:opacity-75">
+              {actionThread.isPinned ? (
+                <PinOff size={18} color={theme.colors.primary} />
+              ) : (
+                <Pin size={18} color={theme.colors.primary} />
+              )}
+              <AppText variant="body" weight="600">
+                {actionThread.isPinned ? 'Unpin conversation' : 'Pin to top'}
+              </AppText>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                const target = actionThread;
+                setActionThread(null);
+                Haptics.selectionAsync().catch(() => {});
+                setSelectMode(true);
+                setSelectedAddrs(new Set([target.threadAddress]));
+              }}
+              className="flex-row items-center gap-3 rounded-2xl border border-border bg-elevated px-4 py-3.5 active:opacity-75">
+              <CheckSquare size={18} color={theme.colors.primary} />
+              <AppText variant="body" weight="600">
+                Select
+              </AppText>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                const target = actionThread;
+                setActionThread(null);
+                confirmDeleteThreads([target.threadAddress], target.displayName);
+              }}
+              className="flex-row items-center gap-3 rounded-2xl border border-negative/40 bg-negativeMuted px-4 py-3.5 active:opacity-75">
+              <Trash2 size={18} color={theme.colors.negative} />
+              <AppText variant="body" weight="600" colorRole="negative">
+                Delete
+              </AppText>
+            </Pressable>
+          </View>
+        ) : null}
+      </Sheet>
+
+      <SyncProgressOverlay
+        visible={syncVisible}
+        progress={syncProgress}
+        title="Syncing messages..."
+        subtitle="Reading standard Android SMS & MMS inbox on-device."
+        done={syncDone}
+        onContinue={() => setSyncVisible(false)}
       />
     </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  topHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 12,
-  },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  offlinePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  simBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: 16,
-    paddingBottom: 28,
-    gap: 14,
-  },
-  heroTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  deltaPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
-  budgetSection: {
-    marginTop: 14,
-  },
-  budgetLabels: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 6,
-  },
-  progressTrack: {
-    height: 6,
-    borderRadius: 3,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: 6,
-    borderRadius: 3,
-  },
-  flowRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 16,
-    paddingTop: 12,
-    borderTopWidth: 1,
-  },
-  flowItem: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  flowDivider: {
-    width: 1,
-    height: 16,
-    marginHorizontal: 12,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  viewAllBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  catRowTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 6,
-  },
-  catLabelLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  catDotIcon: {
-    width: 26,
-    height: 26,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  catBarTrack: {
-    height: 5,
-    borderRadius: 3,
-    overflow: 'hidden',
-  },
-  catBarFill: {
-    height: 5,
-    borderRadius: 3,
-  },
-  accountsStrip: {
-    gap: 10,
-  },
-  accountCard: {
-    width: 152,
-  },
-});

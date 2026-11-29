@@ -1,5 +1,5 @@
-export type MessageSource = 'sms' | 'notification';
-export type MessageBucket = 'transaction' | 'otp' | 'bill' | 'promo';
+export type MessageSource = 'sms' | 'mms' | 'notification';
+export type MessageBucket = 'personal' | 'transaction' | 'otp' | 'bill' | 'promo';
 export type TransactionType = 'debit' | 'credit';
 export type PaymentMethod = 'UPI' | 'Card' | 'NetBanking' | 'ATM' | 'Wallet' | 'Unknown';
 export type AccountType = 'bank' | 'credit_card' | 'wallet';
@@ -10,6 +10,12 @@ export interface RawInputMessage {
   body: string;
   receivedAt: number;
   packageName?: string;
+  direction?: 'inbound' | 'outbound';
+  isRead?: boolean;
+  deliveryStatus?: 'received' | 'sending' | 'sent' | 'delivered' | 'failed';
+  mediaUri?: string | null;
+  mediaMimeType?: string | null;
+  systemSmsId?: string | null;
 }
 
 export interface ParsedTransaction {

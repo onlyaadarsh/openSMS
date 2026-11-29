@@ -1,2 +1,3 @@
+export * from './contactsService';
 export * from './ingestionService';
-export * from './nativeBridge';
+export * from './simService';

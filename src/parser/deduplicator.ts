@@ -64,6 +64,7 @@ const GENERIC_MERCHANT_NAMES = new Set([
   'unknown merchant',
   'upi / card payment',
   'bank credit',
+  'miscellaneous',
 ]);
 
 export function computeEnrichmentPatch(

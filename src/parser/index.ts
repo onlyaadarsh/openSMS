@@ -9,8 +9,12 @@ export * from './deduplicator';
 export * from './types';
 export * from './utils';
 
+const COMMERCIAL_HEADER_RE = /^[A-Z]{2}-[A-Z0-9]{3,}(?:-[PSTG])?$/i;
+const COMMERCIAL_BODY_RE =
+  /\b(offer|discount|cashback|sale|deal|recharge|plan|pack|coupon|voucher|promo|shop|order|click|unsubscribe|stop\s+to\s+opt|bit\.ly\/|tinyurl\.com|https?:\/\/)\b/i;
+
 /**
- * Classifies and extracts structured financial entities from any SMS or notification.
+ * Classifies and extracts structured financial entities from any SMS, MMS, or notification.
  * Runs completely on-device with zero network dependencies.
  */
 export function parseMessage(msg: RawInputMessage): ParseResult {
@@ -45,10 +49,18 @@ export function parseMessage(msg: RawInputMessage): ParseResult {
     }
   }
 
-  // 3. Fallback non-financial / unrecognized alert kept out of ledger
+  // 3. Separate commercial marketing alerts from personal SMS/MMS chats
+  if (COMMERCIAL_HEADER_RE.test(normalized.sender) && COMMERCIAL_BODY_RE.test(normalized.body)) {
+    return {
+      bucket: 'promo',
+      reason: 'Matched commercial promotional header and marketing cues',
+      matchedParserId: 'commercial-promo',
+    };
+  }
+
   return {
-    bucket: 'promo',
-    reason: 'No financial transaction, OTP, or bill pattern matched',
-    matchedParserId: 'fallback-muted',
+    bucket: 'personal',
+    reason: 'Personal or non-financial message',
+    matchedParserId: 'personal-message',
   };
 }

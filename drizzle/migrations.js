@@ -2,11 +2,15 @@
 
 import journal from './meta/_journal.json';
 import m0000 from './0000_striped_captain_britain.sql';
+import m0001 from './0001_thankful_apocalypse.sql';
+import m0002 from './0002_handy_squirrel_girl.sql';
 
   export default {
     journal,
     migrations: {
-      m0000
+      m0000,
+m0001,
+m0002
     }
   }
   

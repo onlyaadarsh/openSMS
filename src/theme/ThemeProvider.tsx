@@ -1,7 +1,8 @@
 import { DarkTheme, DefaultTheme, ThemeProvider as NavThemeProvider } from 'expo-router';
 import * as SystemUI from 'expo-system-ui';
+import { vars } from 'nativewind';
 import React, { createContext, useContext, useEffect, useMemo } from 'react';
-import { useColorScheme } from 'react-native';
+import { useColorScheme, View } from 'react-native';
 
 import { useThemeStore } from '@/store/useThemeStore';
 
@@ -40,6 +41,31 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
 
   const theme = useMemo(() => buildTheme(resolvedMode, accentId), [resolvedMode, accentId]);
 
+  const cssVars = useMemo(
+    () =>
+      vars({
+        '--color-bg': theme.colors.background,
+        '--color-surface': theme.colors.surface,
+        '--color-elevated': theme.colors.surfaceElevated,
+        '--color-surface-muted': theme.colors.surfaceMuted,
+        '--color-border': theme.colors.border,
+        '--color-border-strong': theme.colors.borderStrong,
+        '--color-text': theme.colors.text,
+        '--color-text-secondary': theme.colors.textSecondary,
+        '--color-text-muted': theme.colors.textMuted,
+        '--color-primary': theme.colors.primary,
+        '--color-primary-muted': theme.colors.primaryMuted,
+        '--color-on-primary': theme.colors.onPrimary,
+        '--color-positive': theme.colors.positive,
+        '--color-positive-muted': theme.colors.positiveMuted,
+        '--color-negative': theme.colors.negative,
+        '--color-negative-muted': theme.colors.negativeMuted,
+        '--color-warning': theme.colors.warning,
+        '--color-warning-muted': theme.colors.warningMuted,
+      }),
+    [theme]
+  );
+
   useEffect(() => {
     SystemUI.setBackgroundColorAsync(theme.colors.background).catch(() => {});
   }, [theme.colors.background]);
@@ -74,7 +100,9 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <ThemeContext.Provider value={value}>
-      <NavThemeProvider value={navTheme}>{children}</NavThemeProvider>
+      <NavThemeProvider value={navTheme}>
+        <View style={[{ flex: 1 }, cssVars]}>{children}</View>
+      </NavThemeProvider>
     </ThemeContext.Provider>
   );
 }

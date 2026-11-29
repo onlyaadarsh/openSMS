@@ -23,9 +23,11 @@ export const DEFAULT_CATEGORY_KEYWORDS: Record<string, string[]> = {
     'swiggy',
     'zomato',
     'blinkit',
+    'blink commerce',
     'zepto',
     'instamart',
     'bigbasket',
+    'licious',
     'dominos',
     'starbucks',
     'blue tokai',
@@ -36,6 +38,8 @@ export const DEFAULT_CATEGORY_KEYWORDS: Record<string, string[]> = {
     'burger king',
     'haldiram',
     'eatfit',
+    'daalchini',
+    'bikaner',
     'cafe',
     'bakery',
     'restaurant',
@@ -43,6 +47,13 @@ export const DEFAULT_CATEGORY_KEYWORDS: Record<string, string[]> = {
     'bistro',
     'pizza',
     'biryani',
+    'bhura food',
+    'vegetable',
+    'fruits',
+    'multi grain',
+    'wholesale store',
+    'general store',
+    'kirana',
   ],
   Travel: [
     'uber',
@@ -50,6 +61,7 @@ export const DEFAULT_CATEGORY_KEYWORDS: Record<string, string[]> = {
     'rapido',
     'namma yatri',
     'irctc',
+    'indian railways',
     'indigo',
     'air india',
     'vistara',
@@ -58,6 +70,7 @@ export const DEFAULT_CATEGORY_KEYWORDS: Record<string, string[]> = {
     'makemytrip',
     'goibibo',
     'metro',
+    'noida metro',
     'fastag',
     'hpcl',
     'bpcl',
@@ -66,9 +79,13 @@ export const DEFAULT_CATEGORY_KEYWORDS: Record<string, string[]> = {
     'shell',
     'petrol',
     'fuel',
+    'service station',
+    'kisan seva kendra',
     'parking',
   ],
   Shopping: [
+    'amazonpay',
+    'amazon pay',
     'amazon',
     'flipkart',
     'myntra',
@@ -85,8 +102,16 @@ export const DEFAULT_CATEGORY_KEYWORDS: Record<string, string[]> = {
     'dmart',
     'apple store',
     'supermarket',
+    'pay later',
+    'axio pay later',
   ],
   Bills: [
+    'credit card payment',
+    'cred club',
+    'dreamplug',
+    'credpay',
+    'cred bill',
+    'bharti airt',
     'airtel',
     'jio',
     'vodafone',
@@ -106,18 +131,22 @@ export const DEFAULT_CATEGORY_KEYWORDS: Record<string, string[]> = {
     'broadband',
     'rent',
     'nobroker',
-    'cred bill',
     'water bill',
+    'amity directorate',
   ],
   Subscriptions: [
     'netflix',
     'spotify',
+    'jiosaavn',
     'youtube',
     'prime video',
     'hotstar',
     'jiohotstar',
     'apple.com/bill',
     'google one',
+    'google cloud',
+    'aws india',
+    'spaceship',
     'icloud',
     'chatgpt',
     'openai',
@@ -125,6 +154,8 @@ export const DEFAULT_CATEGORY_KEYWORDS: Record<string, string[]> = {
     'github',
     'notion',
     'figma',
+    'naukri',
+    'speakx',
     'cult.fit',
     'gym',
   ],
@@ -135,9 +166,27 @@ export const DEFAULT_CATEGORY_KEYWORDS: Record<string, string[]> = {
     'own account',
     'internal transfer',
     'wallet load',
+    'cred wallet',
+    'lendenclub',
+    'acct xx',
   ],
-  Salary: ['salary', 'payroll', 'dividend', 'interest credited', 'bonus'],
+  Salary: ['salary', 'payroll', 'stipend', 'dividend', 'interest credited', 'monthly interest', 'bonus credited'],
 };
+
+const CREDIT_CARD_BILL_RE =
+  /(?:\b(?:payment|repayment|overdue\s+payment)\b[^.\n]{0,80}\b(?:credit\s*card|card\s+account|levelup\s*cc)\b|\b(?:thank\s+you\s+for\s+(?:your\s+)?payment|payment\s+of|repayment\s+of)[^.\n]{0,80}\btowards\s+your\s+[a-z0-9 ]*?(?:credit\s*card|levelup\s*cc)\b|^\s*(?:axis\s+bank|hdfc|icici|kotak|sbi|slice|idfc|cub)\s+credit\s*card\b|\bcred\s*club\b|\bdreamplug\b|\bcredpay)/i;
+
+const SALARY_CREDIT_RE =
+  /\b(?:salary|payroll|stipend|wages|sal[\s*_-]*(?:cr|credit)|dividend|monthly\s+interest|interest\s+credited)\b/i;
+
+const ICICI_PAYROLL_CMS_RE = /\binfo\s+cms\*\s*cms\d+\*/i;
+const LOAN_PLCC_RE = /\b(?:plcc|cc\s+icici\s+plcc|loan\s+disburs|pay\s*later)\b/i;
+
+const TRANSFER_CONTEXT_RE =
+  /(?:^acct\s+[*xX]*\d{3,4}$|&\s*acct\s+[*xX]*\d{3,4}\s+credited|\bself\s+transfer\b|\bto\s+self\b|\blinked\s+to\s+mobile\b|\bcred\s+wallet\b|\bupdate\s+from\s+cred\s+wallet\b|\blendenclub\b|\bgroww\s+withdraw\b)/i;
+
+const P2P_CREDIT_CONTEXT_RE =
+  /\b(?:credited\s+(?:with|for)\s+(?:₹|rs\.?|inr)\s*[\d,.]+\s+on\s+\S+\s+from|received\s+(?:₹|rs\.?|inr)\s*[\d,.]+\s+from|received\s+in\s+(?:slice\s+)?a\/c\b[^.\n]{0,40}\bfrom|credited\s+with\s+(?:₹|rs\.?|inr)\s*[\d,.]+\s+by\s+neft\s+from)\b/i;
 
 export interface CategoryRuleEntry {
   keyword: string;
@@ -158,37 +207,90 @@ export function resolveCategoryId(
   categories: CategoryLookup[]
 ): number | null {
   const haystack = `${merchant} ${rawBody}`.toLowerCase();
+  const byName = new Map(categories.map((c) => [c.name.toLowerCase(), c.id]));
 
-  // Sort custom overrides first, then longest keyword first for specificity.
-  const sorted = [...rules].sort((a, b) => {
-    if (a.isCustom !== b.isCustom) {
-      return a.isCustom ? -1 : 1;
-    }
-    return b.keyword.length - a.keyword.length;
-  });
+  // 1. User-taught custom rules always take highest priority (longest match first)
+  const customRules = rules
+    .filter((r) => r.isCustom)
+    .sort((a, b) => b.keyword.length - a.keyword.length);
 
-  for (const rule of sorted) {
+  for (const rule of customRules) {
     const kw = rule.keyword.trim().toLowerCase();
     if (kw && haystack.includes(kw)) {
       return rule.categoryId;
     }
   }
 
-  // Fallback to default keyword table if DB rules are not provided/incomplete
-  const byName = new Map(categories.map((c) => [c.name.toLowerCase(), c.id]));
+  // 2. Semantic transaction-type & banking-template rules (credit card bills, payroll salary, wallet/P2P transfers)
+  if (CREDIT_CARD_BILL_RE.test(merchant) || CREDIT_CARD_BILL_RE.test(haystack)) {
+    const billsId = byName.get('bills');
+    if (billsId !== undefined) return billsId;
+  }
+
+  if (TRANSFER_CONTEXT_RE.test(merchant) || TRANSFER_CONTEXT_RE.test(haystack)) {
+    const transferId = byName.get('transfer');
+    if (transferId !== undefined) return transferId;
+  }
+
+  if (type === 'credit' && (SALARY_CREDIT_RE.test(haystack) || ICICI_PAYROLL_CMS_RE.test(haystack)) && !LOAN_PLCC_RE.test(haystack)) {
+    const salaryId = byName.get('salary');
+    if (salaryId !== undefined) return salaryId;
+  }
+
+  // 3. Built-in / synced merchant keyword rules (prefer merchant name match first so refunds match the store, e.g. Zomato/Blinkit)
+  const defaultRules = rules
+    .filter((r) => !r.isCustom)
+    .sort((a, b) => b.keyword.length - a.keyword.length);
+
+  const merchantLower = merchant.toLowerCase();
+  for (const rule of defaultRules) {
+    const kw = rule.keyword.trim().toLowerCase();
+    if (kw && merchantLower.includes(kw)) {
+      return rule.categoryId;
+    }
+  }
+
   for (const [catName, keywords] of Object.entries(DEFAULT_CATEGORY_KEYWORDS)) {
     for (const kw of keywords) {
-      if (haystack.includes(kw)) {
+      if (merchantLower.includes(kw)) {
         const id = byName.get(catName.toLowerCase());
-        if (id !== undefined) {
-          return id;
-        }
+        if (id !== undefined) return id;
       }
     }
   }
 
-  if (type === 'credit') {
-    return byName.get('salary') ?? byName.get('other') ?? null;
+  // 4. Body-level keyword rules (longest keyword first)
+  for (const rule of defaultRules) {
+    const kw = rule.keyword.trim().toLowerCase();
+    if (kw && haystack.includes(kw)) {
+      return rule.categoryId;
+    }
   }
+
+  // Sort hardcoded categories by longest keyword globally so specific keywords like "jiosaavn" beat "jio"
+  const sortedStaticEntries: Array<{ kw: string; catName: string }> = [];
+  for (const [catName, keywords] of Object.entries(DEFAULT_CATEGORY_KEYWORDS)) {
+    for (const kw of keywords) {
+      sortedStaticEntries.push({ kw: kw.toLowerCase(), catName: catName.toLowerCase() });
+    }
+  }
+  sortedStaticEntries.sort((a, b) => b.kw.length - a.kw.length);
+
+  for (const entry of sortedStaticEntries) {
+    if (haystack.includes(entry.kw)) {
+      const id = byName.get(entry.catName);
+      if (id !== undefined) return id;
+    }
+  }
+
+  // 5. Credits without an explicit salary/payroll marker: P2P incoming transfers go to Transfer; others go to Other (never Salary).
+  if (type === 'credit') {
+    if (P2P_CREDIT_CONTEXT_RE.test(haystack)) {
+      const transferId = byName.get('transfer');
+      if (transferId !== undefined) return transferId;
+    }
+    return byName.get('other') ?? null;
+  }
+
   return byName.get('other') ?? null;
 }

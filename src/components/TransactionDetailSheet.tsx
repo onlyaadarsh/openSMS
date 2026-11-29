@@ -1,10 +1,11 @@
 import * as Haptics from 'expo-haptics';
-import { Check, EyeOff, MessageSquareText, Sparkles } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronUp, EyeOff, MessageSquareText, Sparkles } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Pressable, Switch, TextInput, View } from 'react-native';
 
 import {
   getAllCategories,
+  getRawMessageSnippet,
   type TransactionDetailItem,
   updateTransactionDetails,
 } from '@/db/queries';
@@ -36,6 +37,11 @@ export function TransactionDetailSheet({
   const [isExcluded, setIsExcluded] = useState(false);
   const [learnRule, setLearnRule] = useState(true);
   const [showRaw, setShowRaw] = useState(false);
+  const [lazyRaw, setLazyRaw] = useState<{
+    sender: string;
+    body: string;
+    source: 'sms' | 'mms' | 'notification';
+  } | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -51,12 +57,34 @@ export function TransactionDetailSheet({
       setIsExcluded(transaction.isExcluded);
       setLearnRule(true);
       setShowRaw(false);
+      setLazyRaw(null);
     }
   }, [transaction]);
+
+  useEffect(() => {
+    if (!visible || !transaction || transaction.rawBody || !transaction.rawMessageId) {
+      return;
+    }
+    let cancelled = false;
+    getRawMessageSnippet(transaction.rawMessageId)
+      .then((snippet) => {
+        if (!cancelled && snippet) {
+          setLazyRaw(snippet);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, transaction]);
 
   if (!transaction) {
     return null;
   }
+
+  const rawBody = transaction.rawBody ?? lazyRaw?.body ?? null;
+  const rawSender = transaction.rawSender ?? lazyRaw?.sender ?? null;
+  const rawSource = transaction.rawSource ?? lazyRaw?.source ?? null;
 
   const categoryChanged = selectedCatId !== transaction.categoryId && selectedCatId !== null;
 
@@ -88,7 +116,7 @@ export function TransactionDetailSheet({
       onClose={onClose}
       title={transaction.merchant}
       subtitle={formatFullDate(transaction.timestamp)}>
-      <View style={styles.heroAmountRow}>
+      <View className="pb-4">
         <AppText
           variant="hero"
           tabular
@@ -102,7 +130,7 @@ export function TransactionDetailSheet({
             type: transaction.type,
           })}
         </AppText>
-        <View style={styles.metaBadges}>
+        <View className="mt-2.5 flex-row flex-wrap gap-1.5">
           <Badge label={transaction.paymentMethod} tone="accent" />
           <Badge
             label={`${transaction.bankName}${
@@ -116,11 +144,11 @@ export function TransactionDetailSheet({
         </View>
       </View>
 
-      <View style={styles.section}>
-        <AppText variant="label" colorRole="secondary" style={styles.sectionTitle}>
+      <View className="mt-4">
+        <AppText variant="label" colorRole="secondary" className="mb-2">
           CATEGORY
         </AppText>
-        <View style={styles.catGrid}>
+        <View className="flex-row flex-wrap gap-2">
           {categories.map((cat) => {
             const active = selectedCatId === cat.id;
             return (
@@ -130,15 +158,13 @@ export function TransactionDetailSheet({
                   Haptics.selectionAsync().catch(() => {});
                   setSelectedCatId(cat.id);
                 }}
-                style={[
-                  styles.catChip,
-                  {
-                    backgroundColor: active
-                      ? `${cat.color}1F`
-                      : theme.colors.surfaceElevated,
-                    borderColor: active ? cat.color : theme.colors.border,
-                  },
-                ]}>
+                className="flex-row items-center gap-1.5 rounded-xl border px-2.5 py-1.5"
+                style={{
+                  backgroundColor: active
+                    ? `${cat.color}1F`
+                    : theme.colors.surfaceElevated,
+                  borderColor: active ? cat.color : theme.colors.border,
+                }}>
                 <CategoryIcon name={cat.icon} size={14} color={cat.color} />
                 <AppText
                   variant="caption"
@@ -153,19 +179,11 @@ export function TransactionDetailSheet({
         </View>
 
         {categoryChanged ? (
-          <View
-            style={[
-              styles.switchRow,
-              {
-                backgroundColor: theme.colors.primaryMuted,
-                borderColor: 'transparent',
-                marginTop: 10,
-              },
-            ]}>
-            <View style={styles.switchLabelWrap}>
+          <View className="mt-2.5 flex-row items-center justify-between gap-3 rounded-xl bg-accentMuted px-3 py-2.5">
+            <View className="flex-1 flex-row items-center gap-2.5">
               <Sparkles size={15} color={theme.colors.primary} />
-              <AppText variant="caption" weight="500" style={{ flex: 1 }}>
-                Auto-assign this category for future &quot;{transaction.merchant}&quot; alerts
+              <AppText variant="caption" weight="500" className="flex-1">
+                Always use this category for {transaction.merchant}
               </AppText>
             </View>
             <Switch
@@ -177,26 +195,19 @@ export function TransactionDetailSheet({
         ) : null}
       </View>
 
-      <View style={styles.section}>
-        <AppText variant="label" colorRole="secondary" style={styles.sectionTitle}>
+      <View className="mt-4">
+        <AppText variant="label" colorRole="secondary" className="mb-2">
           ANALYTICS & EXCLUSION
         </AppText>
-        <View
-          style={[
-            styles.switchRow,
-            {
-              backgroundColor: theme.colors.surfaceElevated,
-              borderColor: theme.colors.border,
-            },
-          ]}>
-          <View style={styles.switchLabelWrap}>
+        <View className="flex-row items-center justify-between gap-3 rounded-xl border border-border bg-elevated px-3 py-2.5">
+          <View className="flex-1 flex-row items-center gap-2.5">
             <EyeOff size={16} color={theme.colors.textSecondary} />
-            <View style={{ flex: 1 }}>
+            <View className="flex-1">
               <AppText variant="body" weight="500">
                 Exclude from Analytics
               </AppText>
               <AppText variant="caption" colorRole="secondary">
-                Useful for self-transfers, splits, or reimbursed expenses
+                Ignore self-transfers, splits, or refunds in spend totals
               </AppText>
             </View>
           </View>
@@ -211,8 +222,8 @@ export function TransactionDetailSheet({
         </View>
       </View>
 
-      <View style={styles.section}>
-        <AppText variant="label" colorRole="secondary" style={styles.sectionTitle}>
+      <View className="mt-4">
+        <AppText variant="label" colorRole="secondary" className="mb-2">
           PERSONAL NOTE
         </AppText>
         <TextInput
@@ -221,44 +232,42 @@ export function TransactionDetailSheet({
           placeholder="Add a note (e.g., Team lunch split, reimbursed)..."
           placeholderTextColor={theme.colors.textMuted}
           multiline
-          style={[
-            styles.noteInput,
-            {
-              backgroundColor: theme.colors.surfaceElevated,
-              borderColor: theme.colors.border,
-              color: theme.colors.text,
-            },
-          ]}
+          className="min-h-[76px] rounded-xl border border-border bg-elevated px-3 py-2.5 text-[14px] text-fg"
+          style={{ textAlignVertical: 'top' }}
         />
       </View>
 
-      {transaction.rawBody ? (
-        <View style={styles.section}>
+      {rawBody ? (
+        <View className="mt-4">
           <Pressable
-            onPress={() => setShowRaw((prev) => !prev)}
-            style={[
-              styles.rawToggle,
-              {
-                backgroundColor: theme.colors.surfaceElevated,
-                borderColor: theme.colors.border,
-              },
-            ]}>
-            <View style={styles.rawHeader}>
-              <MessageSquareText size={15} color={theme.colors.textSecondary} />
-              <AppText variant="body" weight="500">
-                Original {transaction.rawSource === 'notification' ? 'Notification' : 'SMS'} Text
-              </AppText>
-              <Badge label={transaction.rawSender ?? 'Raw'} tone="neutral" />
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              setShowRaw((prev) => !prev);
+            }}
+            className="rounded-xl border border-border bg-elevated p-3">
+            <View className="flex-row items-center justify-between gap-2">
+              <View className="flex-row flex-wrap items-center gap-2">
+                <MessageSquareText size={15} color={theme.colors.textSecondary} />
+                <AppText variant="body" weight="500">
+                  View Original {rawSource === 'notification' ? 'Notification' : 'SMS'}
+                </AppText>
+                <Badge label={rawSender ?? 'Raw'} tone="neutral" />
+              </View>
+              {showRaw ? (
+                <ChevronUp size={16} color={theme.colors.textMuted} />
+              ) : (
+                <ChevronDown size={16} color={theme.colors.textMuted} />
+              )}
             </View>
+
             {showRaw ? (
-              <AppText
-                variant="mono"
-                colorRole="secondary"
-                style={{ marginTop: 10 }}>
-                {transaction.rawBody}
-              </AppText>
+              <View className="mt-2.5 rounded-lg border border-border bg-surface p-2.5">
+                <AppText variant="mono" colorRole="secondary" selectable>
+                  {rawBody}
+                </AppText>
+              </View>
             ) : (
-              <AppText variant="caption" colorRole="muted" style={{ marginTop: 4 }}>
+              <AppText variant="caption" colorRole="muted" className="mt-1">
                 Tap to inspect raw on-device message payload
               </AppText>
             )}
@@ -266,81 +275,9 @@ export function TransactionDetailSheet({
         </View>
       ) : null}
 
-      <View style={styles.footer}>
+      <View className="mt-5 mb-1.5">
         <Button label="Save Changes" onPress={handleSave} loading={saving} fullWidth />
       </View>
     </Sheet>
   );
 }
-
-const styles = StyleSheet.create({
-  heroAmountRow: {
-    paddingBottom: 16,
-  },
-  metaBadges: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginTop: 10,
-  },
-  section: {
-    marginTop: 16,
-  },
-  sectionTitle: {
-    marginBottom: 8,
-  },
-  catGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  catChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
-  switchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-    gap: 12,
-  },
-  switchLabelWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-  },
-  noteInput: {
-    minHeight: 76,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    textAlignVertical: 'top',
-  },
-  rawToggle: {
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 12,
-  },
-  rawHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flexWrap: 'wrap',
-  },
-  footer: {
-    marginTop: 22,
-    marginBottom: 6,
-  },
-});

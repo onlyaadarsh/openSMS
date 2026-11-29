@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import React from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Pressable, type ViewStyle } from 'react-native';
 
 import { useTheme } from '@/theme';
 
@@ -15,8 +15,22 @@ export interface ButtonProps {
   disabled?: boolean;
   loading?: boolean;
   fullWidth?: boolean;
+  className?: string;
   style?: ViewStyle;
 }
+
+const SIZE_CLASSES = {
+  sm: 'h-[34px] px-3',
+  md: 'h-[44px] px-4',
+  lg: 'h-[50px] px-5',
+} as const;
+
+const VARIANT_CLASSES = {
+  primary: 'bg-accent',
+  secondary: 'bg-elevated border border-border',
+  ghost: 'bg-transparent',
+  danger: 'bg-negativeMuted border border-negative',
+} as const;
 
 export function Button({
   label,
@@ -27,35 +41,24 @@ export function Button({
   disabled = false,
   loading = false,
   fullWidth = false,
+  className = '',
   style,
 }: ButtonProps) {
   const { theme } = useTheme();
 
-  const heightMap = { sm: 34, md: 44, lg: 50 };
-  const padXMap = { sm: 12, md: 16, lg: 20 };
-
-  const bgColor =
-    variant === 'primary'
-      ? theme.colors.primary
-      : variant === 'secondary'
-        ? theme.colors.surfaceElevated
-        : variant === 'danger'
-          ? theme.colors.negativeMuted
-          : 'transparent';
-
-  const borderColor =
-    variant === 'secondary'
-      ? theme.colors.border
-      : variant === 'danger'
-        ? theme.colors.negative
-        : 'transparent';
-
-  const textColor =
+  const spinnerColor =
     variant === 'primary'
       ? theme.colors.onPrimary
       : variant === 'danger'
         ? theme.colors.negative
         : theme.colors.text;
+
+  const textRole =
+    variant === 'primary'
+      ? 'onPrimary'
+      : variant === 'danger'
+        ? 'negative'
+        : 'primary';
 
   return (
     <Pressable
@@ -64,29 +67,18 @@ export function Button({
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
         onPress();
       }}
-      style={({ pressed }) => [
-        styles.base,
-        {
-          height: heightMap[size],
-          paddingHorizontal: padXMap[size],
-          borderRadius: theme.radius.md,
-          backgroundColor: bgColor,
-          borderColor,
-          borderWidth: variant === 'secondary' || variant === 'danger' ? 1 : 0,
-          alignSelf: fullWidth ? 'stretch' : 'auto',
-          opacity: disabled ? 0.45 : pressed ? 0.78 : 1,
-        },
-        style,
-      ]}>
+      className={`flex-row items-center justify-center gap-2 rounded-xl ${SIZE_CLASSES[size]} ${VARIANT_CLASSES[variant]} ${fullWidth ? 'self-stretch' : 'self-auto'} ${disabled ? 'opacity-45' : 'active:opacity-80'} ${className}`}
+      style={style}>
       {loading ? (
-        <ActivityIndicator size="small" color={textColor} />
+        <ActivityIndicator size="small" color={spinnerColor} />
       ) : (
         <>
           {icon}
           <AppText
             variant="body"
+            colorRole={textRole}
             weight="600"
-            style={{ color: textColor, fontSize: size === 'sm' ? 13 : 14 }}>
+            style={{ fontSize: size === 'sm' ? 13 : 14 }}>
             {label}
           </AppText>
         </>
@@ -94,12 +86,3 @@ export function Button({
     </Pressable>
   );
 }
-
-const styles = StyleSheet.create({
-  base: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-});

@@ -3,15 +3,16 @@
  * re-ingesting identical SMS/notifications across historical backfills.
  */
 export function computeMessageFingerprint(
-  source: 'sms' | 'notification',
+  source: 'sms' | 'mms' | 'notification',
   sender: string,
   body: string,
-  receivedAt: number
+  receivedAt: number,
+  direction: 'inbound' | 'outbound' = 'inbound'
 ): string {
   const normSender = sender.trim().toLowerCase();
   const normBody = body.trim().replace(/\s+/g, ' ');
   const minuteBucket = Math.floor(receivedAt / 60_000);
-  const input = `${source}|${normSender}|${minuteBucket}|${normBody}`;
+  const input = `${direction}|${source}|${normSender}|${minuteBucket}|${normBody}`;
 
   let h1 = 0x811c9dc5;
   let h2 = 0x811c9dc5 ^ 0x9e3779b9;

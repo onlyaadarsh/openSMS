@@ -11,16 +11,36 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import migrations from '@drizzle/migrations';
 import { AppText } from '@/components';
-import { ensureBaseSeeds, initDatabase, type OpenSmsDatabase } from '@/db';
-import { startNativeIngestionListeners, syncPendingNativeEvents } from '@/services';
+import {
+  CURRENT_PARSER_MIGRATION_VERSION,
+  ensureBaseSeeds,
+  initDatabase,
+  type OpenSmsDatabase,
+  prefetchDashboardSummary,
+  runParserReclassificationMigration,
+} from '@/db';
+import {
+  getNativePermissionState,
+  startBackgroundProgressiveSync,
+  startNativeIngestionListeners,
+  syncPendingNativeEvents,
+} from '@/services';
 import { useAppStore, useThemeStore } from '@/store';
 import { AppThemeProvider, useTheme } from '@/theme';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
+export const unstable_settings = {
+  anchor: '(tabs)',
+};
+
 function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
   const { theme } = useTheme();
   const { success, error } = useMigrations(readyDb, migrations);
+  const hasCompletedOnboarding = useAppStore((s) => s.hasCompletedOnboarding);
+  const hasRunInitialBackfill = useAppStore((s) => s.hasRunInitialBackfill);
+  const setInitialBackfillDone = useAppStore((s) => s.setInitialBackfillDone);
+  const setBackgroundSyncState = useAppStore((s) => s.setBackgroundSyncState);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
   const setLiveListenerActive = useAppStore((s) => s.setLiveListenerActive);
   const [hydrated, setHydrated] = useState(
@@ -44,34 +64,60 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
   }, []);
 
   useEffect(() => {
-    if (!success) return;
+    if (!success || !hydrated) return;
     let mounted = true;
-    ensureBaseSeeds()
-      .then(() => syncPendingNativeEvents())
-      .then((res) => {
-        if (!mounted) return;
-        if (res.inserted + res.deduplicated + res.otp + res.bill > 0) {
-          bumpDataVersion();
-        }
-        setDbReady(true);
-      })
-      .catch(() => {
-        if (mounted) setDbReady(true);
-      });
+    const migrateIfNeeded = async () => {
+      await ensureBaseSeeds();
+      let didMigrate = false;
+      const store = useAppStore.getState();
+      if (store.parserMigrationVersion < CURRENT_PARSER_MIGRATION_VERSION) {
+        const mig = await runParserReclassificationMigration();
+        store.setParserMigrationVersion(CURRENT_PARSER_MIGRATION_VERSION);
+        didMigrate = mig.updated > 0 || mig.removed > 0;
+      }
+      const res = await syncPendingNativeEvents();
+      if (!mounted) return;
+      if (didMigrate || res.inserted + res.deduplicated + res.otp + res.bill > 0) {
+        bumpDataVersion();
+      }
+      setDbReady(true);
+    };
+    migrateIfNeeded().catch(() => {
+      if (mounted) setDbReady(true);
+    });
     return () => {
       mounted = false;
     };
-  }, [success, bumpDataVersion]);
+  }, [success, hydrated, bumpDataVersion]);
 
   useEffect(() => {
     if (!dbReady) return;
-    const stopNative = startNativeIngestionListeners(() => {
+
+    const warmTimer = setTimeout(() => {
+      prefetchDashboardSummary().catch(() => {});
+    }, 250);
+
+    syncPendingNativeEvents()
+      .then((res) => {
+        if (res.inserted + res.deduplicated + res.otp + res.bill > 0) {
+          bumpDataVersion();
+        }
+      })
+      .catch(() => {});
+
+    let stopNative: (() => void) | null = startNativeIngestionListeners(() => {
       bumpDataVersion();
     });
     setLiveListenerActive(true);
 
     const appSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
+        if (!stopNative) {
+          stopNative = startNativeIngestionListeners(() => {
+            bumpDataVersion();
+          });
+          setLiveListenerActive(true);
+        }
         syncPendingNativeEvents()
           .then((res) => {
             if (res.inserted + res.deduplicated + res.otp + res.bill > 0) {
@@ -79,15 +125,50 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
             }
           })
           .catch(() => {});
+      } else if (state === 'background') {
+        stopNative?.();
+        stopNative = null;
+        setLiveListenerActive(false);
       }
     });
 
     return () => {
-      stopNative();
+      clearTimeout(warmTimer);
+      stopNative?.();
+      stopNative = null;
       setLiveListenerActive(false);
       appSub.remove();
     };
   }, [dbReady, bumpDataVersion, setLiveListenerActive]);
+
+  // If onboarding is finished and deep backfill hasn't run yet, sync 30d quickly then 180d in background
+  useEffect(() => {
+    if (!dbReady || !hasCompletedOnboarding || hasRunInitialBackfill) return;
+    let cancelled = false;
+    getNativePermissionState()
+      .then((perms) => {
+        if (cancelled) return;
+        if (perms.nativeAvailable && (perms.readSms || perms.defaultSmsApp)) {
+          startBackgroundProgressiveSync({
+            onDataUpdated: bumpDataVersion,
+            onComplete: setInitialBackfillDone,
+            onPhaseChange: setBackgroundSyncState,
+            deepDays: 180,
+          }).catch(() => {});
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    dbReady,
+    hasCompletedOnboarding,
+    hasRunInitialBackfill,
+    bumpDataVersion,
+    setInitialBackfillDone,
+    setBackgroundSyncState,
+  ]);
 
   useEffect(() => {
     if (hydrated && (dbReady || error)) {
@@ -121,16 +202,23 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
           contentStyle: { backgroundColor: theme.colors.background },
           animation: 'slide_from_right',
         }}>
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="onboarding" />
-        <Stack.Screen name="disclosure" />
-        <Stack.Screen
-          name="parser-lab"
-          options={{
-            presentation: 'modal',
-            animation: 'slide_from_bottom',
-          }}
-        />
+        <Stack.Protected guard={hasCompletedOnboarding}>
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="chat/[address]" />
+          <Stack.Screen
+            name="compose"
+            options={{
+              animation: 'slide_from_bottom',
+            }}
+          />
+          <Stack.Screen name="settings/theme" />
+          <Stack.Screen name="settings/budgets" />
+          <Stack.Screen name="settings/permissions" />
+          <Stack.Screen name="settings/privacy" />
+        </Stack.Protected>
+        <Stack.Protected guard={!hasCompletedOnboarding}>
+          <Stack.Screen name="onboarding" />
+        </Stack.Protected>
       </Stack>
     </>
   );

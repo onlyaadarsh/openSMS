@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
-import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React, { memo } from 'react';
+import { Pressable, View } from 'react-native';
 
 import type { TransactionDetailItem } from '@/db/queries';
 import { useTheme } from '@/theme';
@@ -15,7 +15,7 @@ interface TransactionRowProps {
   showDivider?: boolean;
 }
 
-export function TransactionRow({
+export const TransactionRow = memo(function TransactionRow({
   item,
   onPress,
   showDivider = true,
@@ -34,55 +34,54 @@ export function TransactionRow({
         Haptics.selectionAsync().catch(() => {});
         onPress(item);
       }}
-      style={({ pressed }) => [
-        styles.row,
-        showDivider && {
-          borderBottomWidth: 1,
-          borderBottomColor: theme.colors.border,
-        },
-        pressed && styles.pressed,
-      ]}>
+      className={`flex-row items-center gap-3 py-3 active:opacity-75 ${
+        showDivider ? 'border-b border-border' : ''
+      }`}>
       <View
-        style={[
-          styles.iconBox,
-          {
-            backgroundColor: `${item.categoryColor}1A`,
-            borderColor: `${item.categoryColor}30`,
-          },
-        ]}>
+        className="h-10 w-10 items-center justify-center rounded-xl border"
+        style={{
+          backgroundColor: `${item.categoryColor}1A`,
+          borderColor: `${item.categoryColor}30`,
+        }}>
         <CategoryIcon name={item.categoryIcon} size={18} color={item.categoryColor} />
       </View>
 
-      <View style={styles.mid}>
-        <View style={styles.titleRow}>
+      <View className="min-w-0 flex-1">
+        <View className="flex-row items-center gap-1.5">
           <AppText
             variant="body"
             weight="600"
             numberOfLines={1}
-            style={[styles.merchant, item.isExcluded && styles.strike]}>
+            className="shrink"
+            style={item.isExcluded ? { textDecorationLine: 'line-through', opacity: 0.65 } : undefined}>
             {item.merchant}
           </AppText>
           {item.isExcluded ? <Badge label="Excluded" tone="neutral" /> : null}
         </View>
 
-        <View style={styles.metaRow}>
-          <AppText variant="caption" colorRole="secondary" numberOfLines={1}>
-            {item.categoryName} · {item.paymentMethod}
+        <View className="mt-0.5 flex-row items-center gap-1.5">
+          <View className="rounded bg-elevated px-1.5 py-0.5">
+            <AppText variant="caption" colorRole="secondary" weight="600" style={{ fontSize: 10 }}>
+              {item.paymentMethod}
+            </AppText>
+          </View>
+          <AppText variant="caption" colorRole="secondary" numberOfLines={1} className="shrink">
+            {item.categoryName}
             {item.accountLast4 && item.accountLast4 !== '0000'
-              ? ` ••${item.accountLast4}`
+              ? ` · ••${item.accountLast4}`
               : ''}
           </AppText>
         </View>
       </View>
 
-      <View style={styles.right}>
+      <View className="items-end">
         <AppText
           variant="body"
           weight="600"
           tabular
           style={[
             { color: amountColor },
-            item.isExcluded && styles.strike,
+            item.isExcluded ? { textDecorationLine: 'line-through', opacity: 0.65 } : undefined,
           ]}>
           {formatCurrency(item.amount, {
             currency: item.currency,
@@ -90,52 +89,10 @@ export function TransactionRow({
             type: item.type,
           })}
         </AppText>
-        <AppText variant="caption" colorRole="muted" style={{ marginTop: 2 }}>
+        <AppText variant="caption" colorRole="muted" className="mt-0.5">
           {formatRelativeDate(item.timestamp)}
         </AppText>
       </View>
     </Pressable>
   );
-}
-
-const styles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
-    gap: 12,
-  },
-  pressed: {
-    opacity: 0.72,
-  },
-  iconBox: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  mid: {
-    flex: 1,
-    minWidth: 0,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  merchant: {
-    flexShrink: 1,
-  },
-  metaRow: {
-    marginTop: 2,
-  },
-  right: {
-    alignItems: 'flex-end',
-  },
-  strike: {
-    textDecorationLine: 'line-through',
-    opacity: 0.65,
-  },
 });

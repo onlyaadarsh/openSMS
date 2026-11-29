@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
-import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import React, { memo, useMemo, useState } from 'react';
+import { Pressable, useWindowDimensions, View } from 'react-native';
 import { BarChart, LineChart } from 'react-native-gifted-charts';
 
 import type { DailySpendPoint } from '@/db/queries';
@@ -14,10 +14,10 @@ interface SpendTrendChartProps {
   points: DailySpendPoint[];
 }
 
-export function SpendTrendChart({ points }: SpendTrendChartProps) {
+export const SpendTrendChart = memo(function SpendTrendChart({ points }: SpendTrendChartProps) {
   const { theme } = useTheme();
   const { width: windowWidth } = useWindowDimensions();
-  const [chartMode, setChartMode] = useState<'area' | 'bar'>('bar');
+  const [chartMode, setChartMode] = useState<'bar' | 'area'>('bar');
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
   const chartWidth = Math.max(220, windowWidth - 96);
@@ -64,26 +64,19 @@ export function SpendTrendChart({ points }: SpendTrendChartProps) {
 
   return (
     <Card padding="md">
-      <View style={styles.header}>
+      <View className="mb-3 flex-row items-center justify-between">
         <View>
           <AppText variant="label" colorRole="secondary">
             14-DAY SPEND TREND
           </AppText>
-          <AppText variant="body" weight="600" tabular style={{ marginTop: 2 }}>
+          <AppText variant="body" weight="600" tabular className="mt-0.5">
             {activePoint
               ? `${formatShortDate(activePoint.dateMs)}: ${formatCurrency(activePoint.amount)}`
               : 'Tap any bar to inspect'}
           </AppText>
         </View>
 
-        <View
-          style={[
-            styles.toggleWrap,
-            {
-              backgroundColor: theme.colors.surfaceElevated,
-              borderColor: theme.colors.border,
-            },
-          ]}>
+        <View className="flex-row gap-0.5 rounded-xl border border-border bg-elevated p-0.5">
           {(['bar', 'area'] as const).map((m) => {
             const active = chartMode === m;
             return (
@@ -93,17 +86,12 @@ export function SpendTrendChart({ points }: SpendTrendChartProps) {
                   Haptics.selectionAsync().catch(() => {});
                   setChartMode(m);
                 }}
-                style={[
-                  styles.toggleBtn,
-                  active && { backgroundColor: theme.colors.surface },
-                ]}>
+                className={`rounded-lg px-2.5 py-1 ${active ? 'bg-surface' : ''}`}>
                 <AppText
                   variant="caption"
                   weight="600"
-                  style={{
-                    color: active ? theme.colors.text : theme.colors.textMuted,
-                    fontSize: 11,
-                  }}>
+                  colorRole={active ? 'primary' : 'muted'}
+                  style={{ fontSize: 11 }}>
                   {m === 'bar' ? 'Bars' : 'Area'}
                 </AppText>
               </Pressable>
@@ -112,7 +100,7 @@ export function SpendTrendChart({ points }: SpendTrendChartProps) {
         </View>
       </View>
 
-      <View style={styles.chartWrap}>
+      <View className="items-center overflow-hidden">
         {chartMode === 'bar' ? (
           <BarChart
             data={barData}
@@ -184,14 +172,7 @@ export function SpendTrendChart({ points }: SpendTrendChartProps) {
               pointerLabelComponent: (items: Array<{ value: number }>) => {
                 const v = items?.[0]?.value ?? 0;
                 return (
-                  <View
-                    style={[
-                      styles.tooltip,
-                      {
-                        backgroundColor: theme.colors.surfaceElevated,
-                        borderColor: theme.colors.borderStrong,
-                      },
-                    ]}>
+                  <View className="items-center rounded-lg border border-borderStrong bg-elevated px-2 py-1">
                     <AppText variant="caption" weight="600" tabular>
                       {formatCurrency(v)}
                     </AppText>
@@ -205,36 +186,4 @@ export function SpendTrendChart({ points }: SpendTrendChartProps) {
       </View>
     </Card>
   );
-}
-
-const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  toggleWrap: {
-    flexDirection: 'row',
-    borderRadius: 10,
-    borderWidth: 1,
-    padding: 2,
-    gap: 2,
-  },
-  toggleBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  chartWrap: {
-    alignItems: 'center',
-    overflow: 'hidden',
-  },
-  tooltip: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    borderWidth: 1,
-    alignItems: 'center',
-  },
 });

@@ -8,9 +8,31 @@ export const axisParser = createDeclarativeBankParser({
   bodyKeywords: [/\baxis\s*bank\b/i],
   rules: [
     {
-      // "Spent INR 760.00 Axis Bank Card no. XX6612 25-11-26 19:42:10 BLUE TOKAI Avl Limit: INR 1,42,000"
+      // "Payment of INR 27856 has been received towards your Axis Bank Credit Card XX0798 on 22-11-26"
       pattern:
-        /Spent\s+(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+Axis\s+Bank\s+Card\s+(?:no\.?\s*)?[*xX]*(\d{4})\s+\d{2}[-/]\d{2}[-/]\d{2,4}(?:\s+\d{2}:\d{2}:\d{2})?\s+(.+?)(?=\s+Avl\s+Limit|\s+Not\s+you|$)/i,
+        /(?:payment|repayment)\s+of\s+(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+(?:has\s+been\s+)?received\s+(?:towards|for|on)\s+your\s+Axis\s+Bank\s+Credit\s*Card\s+[*xX]*(\d{4})/i,
+      type: 'credit',
+      paymentMethod: 'Card',
+      accountType: 'credit_card',
+      merchant: 'Axis Bank Credit Card',
+      amountGroup: 1,
+      last4Group: 2,
+    },
+    {
+      // Multiline/single-line "Spent INR 30647.5 using Axis Bank Credit Card no. XX0798 on 24-11-26 15:50:13 IST at Dreamplug P. Avl limit: ..."
+      pattern:
+        /Spent\s+(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+using\s+Axis\s+Bank\s+(?:Credit\s+)?Card\s+(?:no\.?\s*)?[*xX]*(\d{4})\s+on\s+\d{2}[-/]\d{2}[-/]\d{2,4}(?:\s+\d{2}:\d{2}:\d{2}(?:\s+IST)?)?\s+at\s+([\s\S]+?)(?=\s*\n?\s*(?:Avl|Avbl|Available)\s+limit|\s+Not\s+you|$)/i,
+      type: 'debit',
+      paymentMethod: 'Card',
+      accountType: 'credit_card',
+      amountGroup: 1,
+      last4Group: 2,
+      merchantGroup: 3,
+    },
+    {
+      // Multiline/single-line "Spent INR 760.00 Axis Bank Card no. XX6612 25-11-26 19:42:10 [IST] BLUE TOKAI Avl Limit: ..."
+      pattern:
+        /Spent\s+(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+Axis\s+Bank\s+(?:Credit\s+)?Card\s+(?:no\.?\s*)?[*xX]*(\d{4})\s+\d{2}[-/]\d{2}[-/]\d{2,4}(?:\s+\d{2}:\d{2}:\d{2}(?:\s+IST)?)?\s+([\s\S]+?)(?=\s*\n?\s*(?:Avl|Avbl|Available)\s+Limit|\s+Not\s+you|$)/i,
       type: 'debit',
       paymentMethod: 'Card',
       amountGroup: 1,

@@ -7,6 +7,11 @@ import {
   transactionsToCsv,
 } from '@/utils/exportFormat';
 import { computeMessageFingerprint } from '@/utils/hash';
+import {
+  getContactInitials,
+  normalizeThreadAddress,
+  toDialableAddress,
+} from '@/utils/phone';
 
 describe('Currency & Export Utilities', () => {
   it('formats INR with Indian lakhs/crores grouping and signs', () => {
@@ -54,5 +59,15 @@ describe('Currency & Export Utilities', () => {
     const a = computeMessageFingerprint('sms', 'AX-HDFCBK', 'Rs.100  debited', 1_764_220_020_000);
     const b = computeMessageFingerprint('sms', 'ax-hdfcbk', 'Rs.100 debited', 1_764_220_030_000);
     expect(a).toBe(b);
+  });
+
+  it('normalizes phone numbers and generates contact initials consistently', () => {
+    expect(normalizeThreadAddress('9876543210')).toBe('+919876543210');
+    expect(normalizeThreadAddress('098765 43210')).toBe('+919876543210');
+    expect(normalizeThreadAddress('+91-9876543210')).toBe('+919876543210');
+    expect(normalizeThreadAddress('AX-HDFCBK')).toBe('AX-HDFCBK');
+    expect(toDialableAddress('098765 43210')).toBe('+919876543210');
+    expect(getContactInitials('Rohan Sharma')).toBe('RS');
+    expect(getContactInitials('+919876543210')).toBe('10');
   });
 });

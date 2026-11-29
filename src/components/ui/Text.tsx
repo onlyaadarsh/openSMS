@@ -27,48 +27,28 @@ export interface AppTextProps extends TextProps {
   colorRole?: TextColorRole;
   tabular?: boolean;
   weight?: TextStyle['fontWeight'];
+  className?: string;
 }
 
-const VARIANT_STYLES: Record<TextVariant, TextStyle> = {
-  hero: {
-    fontSize: 34,
-    lineHeight: 40,
-    fontWeight: '700',
-    letterSpacing: -0.8,
-  },
-  title: {
-    fontSize: 22,
-    lineHeight: 28,
-    fontWeight: '600',
-    letterSpacing: -0.4,
-  },
-  subtitle: {
-    fontSize: 16,
-    lineHeight: 22,
-    fontWeight: '600',
-    letterSpacing: -0.2,
-  },
-  body: {
-    fontSize: 14,
-    lineHeight: 20,
-    fontWeight: '400',
-  },
-  label: {
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '600',
-    letterSpacing: 0.3,
-  },
-  caption: {
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '400',
-  },
-  mono: {
-    fontSize: 12,
-    lineHeight: 18,
-    fontWeight: '500',
-  },
+const VARIANT_CLASSES: Record<TextVariant, string> = {
+  hero: 'text-[34px] leading-[40px] font-bold tracking-[-0.8px]',
+  title: 'text-[22px] leading-[28px] font-semibold tracking-[-0.4px]',
+  subtitle: 'text-[16px] leading-[22px] font-semibold tracking-[-0.2px]',
+  body: 'text-[14px] leading-[20px] font-normal',
+  label: 'text-[11px] leading-[16px] font-semibold tracking-[0.5px]',
+  caption: 'text-[12px] leading-[16px] font-normal',
+  mono: 'text-[12px] leading-[18px] font-medium',
+};
+
+const COLOR_CLASSES: Record<TextColorRole, string> = {
+  primary: 'text-fg',
+  secondary: 'text-fgSecondary',
+  muted: 'text-fgMuted',
+  accent: 'text-accent',
+  positive: 'text-positive',
+  negative: 'text-negative',
+  warning: 'text-warning',
+  onPrimary: 'text-onAccent',
 };
 
 export function AppText({
@@ -76,28 +56,17 @@ export function AppText({
   colorRole = 'primary',
   tabular = false,
   weight,
+  className = '',
   style,
   ...rest
 }: AppTextProps) {
   const { theme } = useTheme();
 
-  const colorMap: Record<TextColorRole, string> = {
-    primary: theme.colors.text,
-    secondary: theme.colors.textSecondary,
-    muted: theme.colors.textMuted,
-    accent: theme.colors.primary,
-    positive: theme.colors.positive,
-    negative: theme.colors.negative,
-    warning: theme.colors.warning,
-    onPrimary: theme.colors.onPrimary,
-  };
-
   return (
     <Text
+      className={`${VARIANT_CLASSES[variant]} ${COLOR_CLASSES[colorRole]} ${className}`}
       style={[
-        VARIANT_STYLES[variant],
         {
-          color: colorMap[colorRole],
           fontFamily: variant === 'mono' ? theme.fonts.mono : theme.fonts.sans,
         },
         tabular ? { fontVariant: ['tabular-nums'] } : undefined,

@@ -1,0 +1,70 @@
+import { NativeModule, requireNativeModule } from 'expo';
+import { Platform } from 'react-native';
+
+import type {
+  AndroidIngestModuleEvents,
+  DeleteSystemMessagesNativeInput,
+  DeleteSystemSmsResult,
+  NativeIncomingMessagePayload,
+  SendMmsNativeResult,
+  SendSmsNativeResult,
+  SimCardsNativeResult,
+} from './AndroidIngest.types';
+
+export declare class AndroidIngestNativeModule extends NativeModule<AndroidIngestModuleEvents> {
+  isDefaultSmsApp(): boolean;
+  requestDefaultSmsRole(): Promise<boolean>;
+  isNotificationAccessEnabled(): boolean;
+  canPostNotifications(): boolean;
+  openAppNotificationSettings(): void;
+  openNotificationAccessSettings(): void;
+  getHistoricalSms(
+    sinceTimestamp?: number,
+    limit?: number
+  ): Promise<NativeIncomingMessagePayload[]>;
+  drainPendingQueue(): Promise<NativeIncomingMessagePayload[]>;
+  getSimCards(): Promise<SimCardsNativeResult>;
+  sendSms(
+    addresses: string[],
+    body: string,
+    subscriptionId?: number | null
+  ): Promise<SendSmsNativeResult>;
+  sendMms(
+    addresses: string[],
+    body: string,
+    mediaUri?: string | null,
+    subscriptionId?: number | null
+  ): Promise<SendMmsNativeResult>;
+  launchMmsIntentFallback(
+    addresses: string[],
+    body: string,
+    mediaUri?: string | null
+  ): Promise<boolean>;
+  markThreadRead(address: string): Promise<boolean>;
+  deleteSystemMessages(
+    items: DeleteSystemMessagesNativeInput[]
+  ): Promise<DeleteSystemSmsResult>;
+  deleteSystemThread(
+    addresses: string[],
+    systemSmsIds: string[]
+  ): Promise<DeleteSystemSmsResult>;
+}
+
+let cachedModule: AndroidIngestNativeModule | null | undefined;
+
+export function getAndroidIngestNativeModule(): AndroidIngestNativeModule | null {
+  if (Platform.OS !== 'android') {
+    return null;
+  }
+  if (cachedModule !== undefined) {
+    return cachedModule;
+  }
+  try {
+    cachedModule = requireNativeModule<AndroidIngestNativeModule>('AndroidIngest');
+  } catch {
+    cachedModule = null;
+  }
+  return cachedModule;
+}
+
+export default getAndroidIngestNativeModule();

@@ -285,7 +285,7 @@ describe('Bank & UPI Parser Registry (15+ realistic Indian SMS & UPI samples)', 
 });
 
 describe('Smart Triage Classifier', () => {
-  it('13. classifies OTP containing transaction amount into otp bucket, never transaction', () => {
+  it('13. classifies OTP containing transaction amount and Indian phrasing into otp bucket', () => {
     const res = parseMessage({
       source: 'sms',
       sender: 'AX-HDFCBK',
@@ -296,6 +296,24 @@ describe('Smart Triage Classifier', () => {
     expect(res.otp?.code).toBe('482910');
     expect(res.otp?.expiresAt).toBe(NOW + 15 * 60_000);
     expect(res.transaction).toBeUndefined();
+
+    const spaced = parseMessage({
+      source: 'sms',
+      sender: 'AD-SWIGGY',
+      body: 'Your OTP for Swiggy login is 739104. Valid for 10 mins.',
+      receivedAt: NOW,
+    });
+    expect(spaced.bucket).toBe('otp');
+    expect(spaced.otp?.code).toBe('739104');
+
+    const branded = parseMessage({
+      source: 'sms',
+      sender: 'JD-AMAZON',
+      body: '619420 is your Amazon verification code. Do not share OTP.',
+      receivedAt: NOW,
+    });
+    expect(branded.bucket).toBe('otp');
+    expect(branded.otp?.code).toBe('619420');
   });
 
   it('14. classifies credit card statement and utility bill reminders into bill bucket', () => {
@@ -338,6 +356,15 @@ describe('Smart Triage Classifier', () => {
     });
     expect(cashback.bucket).toBe('transaction');
     expect(cashback.transaction?.type).toBe('credit');
+
+    const personal = parseMessage({
+      source: 'sms',
+      sender: '+919876543210',
+      body: 'Hey, are we still meeting at 6 PM near Indiranagar?',
+      receivedAt: NOW,
+    });
+    expect(personal.bucket).toBe('personal');
+    expect(personal.transaction).toBeUndefined();
   });
 });
 
@@ -444,5 +471,219 @@ describe('Deduplication & Categorization Engine', () => {
     expect(
       resolveCategoryId('Swiggy Instamart', 'paid to swiggy instamart', 'debit', rules, cats)
     ).toBe(idByName('Shopping'));
+  });
+
+  it('19. extracts clean merchants (with Miscellaneous fallback), differentiates Salary vs Credit Card Bills vs PayLater vs P2P Transfers, and blocks junk notices', () => {
+    const cats = DEFAULT_CATEGORIES.map((c, i) => ({ id: i + 1, name: c.name }));
+    const idByName = (name: string) => cats.find((c) => c.name === name)!.id;
+
+    // 1) ICICI account-to-account transfer must not extract "dispute or SMS BLOCK..."
+    const iciciTransferBody =
+      'ICICI Bank Acct XX410 debited with Rs 1,000.00 on 02-Nov-26 & Acct XX369 credited.IMPS:630609613736. Call 18002662 for dispute or SMS BLOCK 410 to 9215676766';
+    const iciciTransfer = parseMessage({
+      source: 'sms',
+      sender: 'BP-ICICIT-S',
+      body: iciciTransferBody,
+      receivedAt: NOW,
+    });
+    expect(iciciTransfer.transaction?.merchant).toBe('Acct XX369');
+    expect(
+      resolveCategoryId(iciciTransfer.transaction!.merchant, iciciTransferBody, 'debit', [], cats)
+    ).toBe(idByName('Transfer'));
+
+    // 2) CRED Wallet debit with boilerplate -> merchant "Miscellaneous", category "Transfer"
+    const credWalletBody =
+      'Update from CRED wallet:\n\nYou have successfully paid Rs.30000.0 and your updated wallet balance is Rs.46.0. \n\nFor any queries or support, call 080-62752800.';
+    const credWallet = parseMessage({
+      source: 'sms',
+      sender: 'CP-CREDWL-S',
+      body: credWalletBody,
+      receivedAt: NOW,
+    });
+    expect(credWallet.transaction).toMatchObject({
+      amount: 30000,
+      type: 'debit',
+      merchant: 'Miscellaneous',
+      balance: 46,
+    });
+    expect(
+      resolveCategoryId(credWallet.transaction!.merchant, credWalletBody, 'debit', [], cats)
+    ).toBe(idByName('Transfer'));
+
+    // 3) PayLater availed spend -> DEBIT & non-Salary; PayLater approved limit -> non-transaction
+    const axioSpendBody =
+      'Thank you for availing Pay Later credit of Rs320.0. For more info click https://u.axio.ac/axo/DlQ1dbmNk1gBMa To report misuse call 180012001637 -axio';
+    const axioSpend = parseMessage({
+      source: 'sms',
+      sender: 'AX-AxioPe-S',
+      body: axioSpendBody,
+      receivedAt: NOW,
+    });
+    expect(axioSpend.transaction).toMatchObject({
+      amount: 320,
+      type: 'debit',
+      merchant: 'Axio Pay Later',
+    });
+    expect(
+      resolveCategoryId(axioSpend.transaction!.merchant, axioSpendBody, 'debit', [], cats)
+    ).not.toBe(idByName('Salary'));
+
+    const axioApproved = parseMessage({
+      source: 'sms',
+      sender: 'JM-AxioPe-S',
+      body: 'Dear Customer, \nYour Pay Later a/c is created with an Approved Credit of Rs.30000.',
+      receivedAt: NOW,
+    });
+    expect(axioApproved.bucket).toBe('personal');
+    expect(axioApproved.transaction).toBeUndefined();
+
+    // 4) Credit card repayment confirmation -> Bills (never Salary)
+    const axisCcPayBody =
+      'Payment of INR 27856 has been received towards your Axis Bank Credit Card XX0798 on 22-11-26 - Axis Bank';
+    const axisCcPay = parseMessage({
+      source: 'sms',
+      sender: 'AD-AXISBK-S',
+      body: axisCcPayBody,
+      receivedAt: NOW,
+    });
+    expect(axisCcPay.transaction).toMatchObject({
+      amount: 27856,
+      type: 'credit',
+      merchant: 'Axis Bank Credit Card',
+    });
+    expect(
+      resolveCategoryId(axisCcPay.transaction!.merchant, axisCcPayBody, 'credit', [], cats)
+    ).toBe(idByName('Bills'));
+
+    const idfcCcPay = parseMessage({
+      source: 'sms',
+      sender: 'VM-IDFCFB-S',
+      body: 'Thank you for payment of INR 751.10 towards your FIRST Classic Credit Card XX4043 on 22 Nov 2026. IDFC FIRST Bank',
+      receivedAt: NOW,
+    });
+    expect(idfcCcPay.transaction).toMatchObject({
+      amount: 751.1,
+      type: 'credit',
+      merchant: 'IDFC Credit Card',
+    });
+
+    // 5) Slice CRED Club outflow -> merchant "CRED Club", category "Bills"
+    const sliceCredBody =
+      'Rs. 27,852 sent from a/c xx2172 on 22-Nov-26 to CRED Club (UPI Ref: 632635343461). Not you? Call 08048329999 - slice';
+    const sliceCred = parseMessage({
+      source: 'sms',
+      sender: 'VM-SLCBNK-S',
+      body: sliceCredBody,
+      receivedAt: NOW,
+    });
+    expect(sliceCred.transaction).toMatchObject({
+      amount: 27852,
+      type: 'debit',
+      merchant: 'CRED Club',
+    });
+    expect(
+      resolveCategoryId(sliceCred.transaction!.merchant, sliceCredBody, 'debit', [], cats)
+    ).toBe(idByName('Bills'));
+
+    // 6) True corporate CMS Salary -> Salary; PLCC Loan & P2P money received -> Transfer/Other (not Salary)
+    const salaryCmsBody =
+      'ICICI Bank Account XX410 credited:Rs. 79,733.00 on 31-Jul-26. Info CMS* CMS5794989315*M2P SOLUT. Available Balance is Rs. 94,908.20.';
+    const salaryCms = parseMessage({
+      source: 'sms',
+      sender: 'JK-ICICIT-S',
+      body: salaryCmsBody,
+      receivedAt: NOW,
+    });
+    expect(salaryCms.transaction).toMatchObject({
+      amount: 79733,
+      type: 'credit',
+      merchant: 'M2P Solut',
+    });
+    expect(
+      resolveCategoryId(salaryCms.transaction!.merchant, salaryCmsBody, 'credit', [], cats)
+    ).toBe(idByName('Salary'));
+
+    const p2pCreditBody =
+      'Dear Customer, Acct XX410 is credited with Rs 100.00 on 22-Nov-26 from PRABHAKAR SINGH. UPI:669269732868-ICICI Bank.';
+    const p2pCredit = parseMessage({
+      source: 'sms',
+      sender: 'AX-ICICIT-S',
+      body: p2pCreditBody,
+      receivedAt: NOW,
+    });
+    expect(p2pCredit.transaction?.merchant).toBe('Prabhakar Singh');
+    expect(
+      resolveCategoryId(p2pCredit.transaction!.merchant, p2pCreditBody, 'credit', [], cats)
+    ).toBe(idByName('Transfer'));
+
+    const plccBody =
+      'ICICI Bank Account XX410 credited:Rs. 2,00,000.00 on 07-Nov-26. Info CMS* CC ICICI PLCC*ICICI BAN. Available Balance is Rs. 2,01,365.20.';
+    const plcc = parseMessage({
+      source: 'sms',
+      sender: 'BP-ICICIT-S',
+      body: plccBody,
+      receivedAt: NOW,
+    });
+    expect(resolveCategoryId(plcc.transaction!.merchant, plccBody, 'credit', [], cats)).not.toBe(
+      idByName('Salary')
+    );
+
+    // 7) Kotak FX reversal limit leak, Juspay, Multiline Axis, PNB thru, Meesho refund, and non-txn notices
+    const kotakFx = parseMessage({
+      source: 'sms',
+      sender: 'JM-KOTAKB-S',
+      body: 'Txn of SGD 1.38 at ORACLE  SINGAPORE has been reversed on your Kotak Credit Card x7163 on 31-Oct-2026. Available Limit: INR 99000.',
+      receivedAt: NOW,
+    });
+    expect(kotakFx.transaction).toBeUndefined();
+
+    const juspay = parseMessage({
+      source: 'sms',
+      sender: 'JM-JUSPAY-S',
+      body: 'Your Apay Wallet balance is debited for INR 625.16. Reference Number is 669282658699. If not you? call 180012001637 - SMS via Juspay',
+      receivedAt: NOW,
+    });
+    expect(juspay.transaction?.merchant).toBe('Amazon Pay');
+
+    const axisMultiline = parseMessage({
+      source: 'sms',
+      sender: 'VM-AXISBK-S',
+      body: 'Spent INR 3255\nAxis Bank Card no. XX0798\n11-10-26 11:02:51 IST\nFLIPKART PA\nAvl Limit: INR 105716\nNot you? SMS BLOCK 0798 to 919951860002',
+      receivedAt: NOW,
+    });
+    expect(axisMultiline.transaction?.merchant).toBe('Flipkart Pa');
+    expect(
+      resolveCategoryId(axisMultiline.transaction!.merchant, 'FLIPKART PA', 'debit', [], cats)
+    ).toBe(idByName('Shopping'));
+
+    const pnbThru = parseMessage({
+      source: 'sms',
+      sender: 'PNBSMS',
+      body: 'A/c X5062 debited INR 2.00 Dt 20-11-26 20:19:03 to Google Cloud thru UPI:632478780647.Bal INR 25.66 Not u?Fwd this SMS to 9264092640 to block UPI.-PNB',
+      receivedAt: NOW,
+    });
+    expect(pnbThru.transaction?.merchant).toBe('Google Cloud');
+    expect(resolveCategoryId('Google Cloud', pnbThru.transaction!.merchant, 'debit', [], cats)).toBe(
+      idByName('Subscriptions')
+    );
+
+    const meeshoRefund = parseMessage({
+      source: 'sms',
+      sender: 'JK-SLCBNK-S',
+      body: 'Refund of Rs. 144 from Meesho has been successfully processed to your credit card xxxx2098 - slice',
+      receivedAt: NOW,
+    });
+    expect(meeshoRefund.transaction?.merchant).toBe('Meesho');
+    expect(
+      resolveCategoryId('Meesho', 'Refund from Meesho', 'credit', [], cats)
+    ).toBe(idByName('Shopping'));
+
+    const failedRepay = parseMessage({
+      source: 'sms',
+      sender: 'VA-SLCBNK-S',
+      body: 'Your repayment of Rs.7,200.85 has failed. Any amount deducted would be credited back in 5-7 days to your original source account.',
+      receivedAt: NOW,
+    });
+    expect(failedRepay.transaction).toBeUndefined();
   });
 });

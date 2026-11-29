@@ -28,21 +28,39 @@ export const rawMessages = sqliteTable(
   'raw_messages',
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
-    source: text('source', { enum: ['sms', 'notification'] }).notNull(),
+    source: text('source', { enum: ['sms', 'mms', 'notification'] }).notNull(),
     sender: text('sender').notNull(),
+    threadAddress: text('thread_address'),
+    direction: text('direction', { enum: ['inbound', 'outbound'] })
+      .notNull()
+      .default('inbound'),
+    deliveryStatus: text('delivery_status', {
+      enum: ['received', 'sending', 'sent', 'delivered', 'failed'],
+    })
+      .notNull()
+      .default('received'),
     body: text('body').notNull(),
+    mediaUri: text('media_uri'),
+    mediaMimeType: text('media_mime_type'),
     receivedAt: integer('received_at').notNull(),
-    bucket: text('bucket', { enum: ['transaction', 'otp', 'bill', 'promo'] }).notNull(),
+    bucket: text('bucket', {
+      enum: ['personal', 'transaction', 'otp', 'bill', 'promo'],
+    }).notNull(),
     isParsed: integer('is_parsed', { mode: 'boolean' }).notNull().default(false),
+    isRead: integer('is_read', { mode: 'boolean' }).notNull().default(false),
     otpCode: text('otp_code'),
     billAmount: real('bill_amount'),
     billDueDate: text('bill_due_date'),
     isArchived: integer('is_archived', { mode: 'boolean' }).notNull().default(false),
+    isStarred: integer('is_starred', { mode: 'boolean' }).notNull().default(false),
+    systemSmsId: text('system_sms_id'),
     fingerprint: text('fingerprint').unique(),
   },
   (table) => [
     index('raw_messages_bucket_received_idx').on(table.bucket, table.receivedAt),
     index('raw_messages_received_idx').on(table.receivedAt),
+    index('raw_messages_thread_idx').on(table.threadAddress, table.receivedAt),
+    index('raw_messages_starred_idx').on(table.isStarred, table.receivedAt),
   ]
 );
 

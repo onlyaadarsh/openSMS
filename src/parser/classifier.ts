@@ -11,7 +11,10 @@ const BILL_PATTERN =
   /\b(bill\s+(?:is\s+)?(?:generated|due|amount)|statement\s+(?:for|generated)|total\s+(?:amount\s+)?due|min(?:imum)?\s+(?:amt|amount)?\s*due|due\s+(?:date|on|by)|recharge\s+(?:due|expir(?:es|ing)|today)|plan\s+expir(?:es|ing)|autopay\s+(?:scheduled|upcoming)|ebill)\b/i;
 
 const COMPLETED_TXN_ACTION =
-  /\b(has\s+been\s+debited|debited\s+(?:from|by)|spent\s+(?:on|using)|amt\s+sent|paid\s+(?:₹|rs\.?|inr)|credited\s+to|is\s+credited|refund(?:ed)?)\b/i;
+  /\b(has\s+been\s+debited|debited\s+(?:from|by|with|for)|spent\s+(?:on|using)|amt\s+sent|paid\s+(?:₹|rs\.?|inr)|credited\s+(?:to|with|by)|is\s+credited|refund(?:ed)?|thank\s+you\s+for\s+(?:your\s+)?payment\s+of|repayment\s+of\s+(?:₹|rs\.?|inr)\s*[\d,.]+\s+received)\b/i;
+
+const NON_TRANSACTION_NOTICE_PATTERN =
+  /\b(?:approved\s+credit\s+of|pay\s*later\s+a\/c\s+is\s+created|has\s+requested\s+money|on\s+approving\s+the\s+request|mandate\s+collect\s+request|collect\s+request\s+for\s+blocking|cooling\s+period\s+limit|will\s+be\s+charged\s+(?:₹|rs\.?|inr)\s*[\d,.]+\s+per\s+month|subsidy\s+of\s+(?:₹|rs\.?|inr)|credited\s+(?:₹|rs\.?|inr)?\s*[\d,.]+\s+off\s+your\s+bill|funds\s+ready\s+for\s+disbursal|require\s+consent\s+to\s+continue\s+disbursement|access\s+loan\s+of|in\s+case\s+of\s+failure|(?:repayment|payment|transaction|txn)\s+(?:of\s+(?:₹|rs\.?|inr)\s*[\d,.]+\s+)?has\s+failed|has\s+failed[\s\S]{0,80}\b(?:credited\s+back|refund)|has\s+been\s+declined|will\s+be\s+debited\s+from\s+your\s+account|to\s+download\s+the\s+payment\s+receipt)\b/i;
 
 export interface ClassificationResult {
   bucket: MessageBucket;
@@ -29,9 +32,10 @@ export function extractOtp(msg: RawInputMessage): OtpExtract | null {
 
   // Look for 4-8 digit codes placed around OTP/code cues so account masks or amounts don't match.
   const patterns = [
-    /\b(\d{4,8})\s+is\s+(?:your|the)\s+(?:otp|one[\s-]?time\s*password|verification\s*code|code|pin)\b/i,
-    /\b(?:otp|verification\s*code|security\s*code|auth\s*code|login\s*code|code|passcode)\s*(?:is|:|-)?\s*[*#]?(\d{4,8})\b/i,
-    /\buse\s+(\d{4,8})\s+(?:as|to|for)\b/i,
+    /\b(\d{4,8})\s+is\s+(?:your|the)\s+(?:[A-Za-z0-9._&-]+\s+){0,3}(?:otp|one[\s-]?time\s*password|verification\s*code|security\s*code|auth(?:entication)?\s*code|login\s*code|code|passcode|pin)\b/i,
+    /\b(?:otp|verification\s*code|security\s*code|auth\s*code|login\s*code|code|passcode)\s*(?:is|:|-)?\s*[*#]?(\d{4,8})(?!\.\d)\b/i,
+    /\buse\s+(?:otp\s+|code\s+)?(\d{4,8})\s+(?:as|to|for)\b/i,
+    /\b(?:otp|one[\s-]?time\s*password|verification\s*code|security\s*code|passcode)\b[^.\n]{1,48}?\b(?:is|:)\s*[*#]?(\d{4,8})(?!\.\d)\b/i,
   ];
 
   let code: string | undefined;
@@ -120,6 +124,10 @@ export function isPromotionalMessage(msg: RawInputMessage): boolean {
   return PROMO_STRONG_PATTERN.test(body);
 }
 
+export function isNonTransactionNotice(msg: RawInputMessage): boolean {
+  return NON_TRANSACTION_NOTICE_PATTERN.test(msg.body);
+}
+
 /**
  * Classifies an incoming SMS or notification into 'otp', 'promo', 'bill', or 'transaction'.
  */
@@ -149,6 +157,14 @@ export function classifyMessage(msg: RawInputMessage): ClassificationResult {
       bill,
       reason: `Matched bill / statement reminder${bill.dueDate ? ` (due ${bill.dueDate})` : ''}`,
       matchedClassifierId: 'bill-classifier',
+    };
+  }
+
+  if (isNonTransactionNotice(msg)) {
+    return {
+      bucket: 'personal',
+      reason: 'Matched informational, collect-request, or failed-payment notice',
+      matchedClassifierId: 'notice-classifier',
     };
   }
 

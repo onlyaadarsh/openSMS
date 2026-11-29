@@ -1,88 +1,107 @@
 import * as Haptics from 'expo-haptics';
-import { Redirect, Tabs } from 'expo-router';
+import { router, Tabs } from 'expo-router';
 import {
   ArrowUpDown,
-  Inbox,
-  LayoutDashboard,
+  BarChart3,
+  MessageSquare,
+  Plus,
   SlidersHorizontal,
 } from 'lucide-react-native';
-import React from 'react';
-import { Platform } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useAppStore } from '@/store';
+import { AppText } from '@/components';
 import { useTheme } from '@/theme';
+
+export const unstable_settings = {
+  anchor: 'index',
+};
+
+const TAB_ITEMS = [
+  { name: 'index', label: 'Messages', Icon: MessageSquare },
+  { name: 'ledger', label: 'Ledger', Icon: ArrowUpDown },
+  { name: 'analytics', label: 'Analytics', Icon: BarChart3 },
+  { name: 'settings', label: 'Settings', Icon: SlidersHorizontal },
+] as const;
 
 export default function TabsLayout() {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const hasCompletedOnboarding = useAppStore((s) => s.hasCompletedOnboarding);
-
-  if (!hasCompletedOnboarding) {
-    return <Redirect href="/onboarding" />;
-  }
 
   return (
     <Tabs
-      screenListeners={{
-        tabPress: () => {
-          Haptics.selectionAsync().catch(() => {});
-        },
-      }}
-      screenOptions={{
-        headerShown: false,
-        tabBarActiveTintColor: theme.colors.primary,
-        tabBarInactiveTintColor: theme.colors.textMuted,
-        tabBarStyle: {
-          backgroundColor: theme.colors.surface,
-          borderTopColor: theme.colors.border,
-          borderTopWidth: 1,
-          height: 58 + Math.max(insets.bottom, Platform.OS === 'android' ? 8 : 0),
-          paddingBottom: Math.max(insets.bottom, 8),
-          paddingTop: 6,
-          elevation: 0,
-        },
-        tabBarLabelStyle: {
-          fontSize: 11,
-          fontWeight: '600',
-        },
+      backBehavior="initialRoute"
+      screenOptions={{ headerShown: false }}
+      tabBar={({ state, emitter, navigateToTab }) => {
+        const bottomPad = Math.max(insets.bottom, Platform.OS === 'android' ? 10 : 8);
+
+        const renderTab = (item: (typeof TAB_ITEMS)[number]) => {
+          const routeIndex = state.routes.findIndex((r) => r.name === item.name);
+          const isFocused = state.index === routeIndex;
+          const Icon = item.Icon;
+
+          return (
+            <Pressable
+              key={item.name}
+              onPress={() => {
+                Haptics.selectionAsync().catch(() => { });
+                const route = state.routes[routeIndex];
+                if (!route) return;
+                const event = emitter.emit({
+                  type: 'tabPress',
+                  target: route.key,
+                  canPreventDefault: true,
+                });
+                if (!isFocused && !event.defaultPrevented) {
+                  navigateToTab(route.key);
+                }
+              }}
+              className="flex-1 items-center justify-center gap-1 py-1.5 active:opacity-75">
+              <Icon
+                size={20}
+                color={isFocused ? theme.colors.primary : theme.colors.textMuted}
+                strokeWidth={isFocused ? 2 : 1.7}
+              />
+              <AppText
+                variant="caption"
+                weight="600"
+                colorRole={isFocused ? 'accent' : 'muted'}
+                style={{ fontSize: 10 }}>
+                {item.label}
+              </AppText>
+            </Pressable>
+          );
+        };
+
+        return (
+          <View
+            className="flex-row items-center border-t border-border bg-surface px-2 pt-1.5"
+            style={{ paddingBottom: bottomPad }}>
+            {renderTab(TAB_ITEMS[0])}
+            {renderTab(TAB_ITEMS[1])}
+
+            {/* Center Elevated '+' Compose Button */}
+            <View className="items-center justify-center px-2">
+              <Pressable
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => { });
+                  router.push('/compose');
+                }}
+                accessibilityLabel="New message"
+                className="-mt-4 h-12 w-12 items-center justify-center rounded-full border-4 border-bg bg-accent active:opacity-85">
+                <Plus size={22} color={theme.colors.onPrimary} strokeWidth={2.4} />
+              </Pressable>
+            </View>
+
+            {renderTab(TAB_ITEMS[2])}
+            {renderTab(TAB_ITEMS[3])}
+          </View>
+        );
       }}>
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: 'Home',
-          tabBarIcon: ({ color, size }) => (
-            <LayoutDashboard size={size - 2} color={color} strokeWidth={1.75} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="ledger"
-        options={{
-          title: 'Ledger',
-          tabBarIcon: ({ color, size }) => (
-            <ArrowUpDown size={size - 2} color={color} strokeWidth={1.75} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="inbox"
-        options={{
-          title: 'Alerts',
-          tabBarIcon: ({ color, size }) => (
-            <Inbox size={size - 2} color={color} strokeWidth={1.75} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="settings"
-        options={{
-          title: 'Settings',
-          tabBarIcon: ({ color, size }) => (
-            <SlidersHorizontal size={size - 2} color={color} strokeWidth={1.75} />
-          ),
-        }}
-      />
+      <Tabs.Screen name="index" options={{ title: 'Messages' }} />
+      <Tabs.Screen name="ledger" options={{ title: 'Ledger' }} />
+      <Tabs.Screen name="analytics" options={{ title: 'Analytics' }} />
+      <Tabs.Screen name="settings" options={{ title: 'Settings' }} />
     </Tabs>
   );
 }

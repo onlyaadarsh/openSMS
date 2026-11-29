@@ -2,7 +2,13 @@ import { Platform } from 'react-native';
 
 export type ThemeMode = 'light' | 'dark' | 'amoled' | 'system';
 export type ResolvedThemeMode = 'light' | 'dark' | 'amoled';
-export type AccentPaletteId = 'emerald' | 'cobalt' | 'violet' | 'amber' | 'monochrome';
+export type AccentPaletteId =
+  | 'volt'
+  | 'emerald'
+  | 'cobalt'
+  | 'violet'
+  | 'amber'
+  | 'monochrome';
 
 export interface AccentDefinition {
   id: AccentPaletteId;
@@ -21,6 +27,21 @@ export interface AccentDefinition {
 }
 
 export const ACCENT_PALETTES: Record<AccentPaletteId, AccentDefinition> = {
+  volt: {
+    id: 'volt',
+    label: 'Volt',
+    swatch: '#C4F536',
+    light: {
+      primary: '#4D7C0F',
+      primaryMuted: 'rgba(132, 204, 22, 0.16)',
+      onPrimary: '#FFFFFF',
+    },
+    dark: {
+      primary: '#C4F536',
+      primaryMuted: 'rgba(196, 245, 54, 0.16)',
+      onPrimary: '#090B06',
+    },
+  },
   emerald: {
     id: 'emerald',
     label: 'Emerald',
@@ -135,15 +156,15 @@ const SURFACES: Record<ResolvedThemeMode, SurfacePalette> = {
     warningMuted: 'rgba(217, 119, 6, 0.12)',
   },
   dark: {
-    background: '#0F1115',
-    surface: '#161920',
-    surfaceElevated: '#1E222B',
-    surfaceMuted: '#242934',
-    border: '#252A36',
-    borderStrong: '#343B4B',
-    text: '#F4F4F5',
-    textSecondary: '#A1A1AA',
-    textMuted: '#71717A',
+    background: '#0D0F0D',
+    surface: '#151814',
+    surfaceElevated: '#1C201B',
+    surfaceMuted: '#242922',
+    border: '#252A23',
+    borderStrong: '#343B31',
+    text: '#F5F7F4',
+    textSecondary: '#A3A8A0',
+    textMuted: '#727870',
     positive: '#34D399',
     positiveMuted: 'rgba(52, 211, 153, 0.14)',
     negative: '#F87171',
@@ -153,14 +174,14 @@ const SURFACES: Record<ResolvedThemeMode, SurfacePalette> = {
   },
   amoled: {
     background: '#000000',
-    surface: '#0A0B0E',
-    surfaceElevated: '#12141A',
-    surfaceMuted: '#191C24',
-    border: '#1E212B',
-    borderStrong: '#2D3240',
+    surface: '#0A0C0A',
+    surfaceElevated: '#131612',
+    surfaceMuted: '#1A1E19',
+    border: '#1E221D',
+    borderStrong: '#2D332B',
     text: '#FAFAFA',
-    textSecondary: '#A1A1AA',
-    textMuted: '#71717A',
+    textSecondary: '#A1A69F',
+    textMuted: '#70756E',
     positive: '#34D399',
     positiveMuted: 'rgba(52, 211, 153, 0.15)',
     negative: '#F87171',

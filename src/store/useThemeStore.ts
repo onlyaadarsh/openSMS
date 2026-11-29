@@ -15,7 +15,7 @@ export const useThemeStore = create<ThemeStoreState>()(
   persist(
     (set) => ({
       mode: 'system',
-      accentId: 'emerald',
+      accentId: 'volt',
       setMode: (mode) => set({ mode }),
       setAccentId: (accentId) => set({ accentId }),
     }),

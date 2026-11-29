@@ -15,6 +15,9 @@ export interface BankTemplateRule {
   pattern: RegExp;
   type?: 'debit' | 'credit';
   paymentMethod?: ParsedTransaction['paymentMethod'];
+  accountType?: ParsedTransaction['accountType'];
+  merchant?: string;
+  formatMerchant?: (match: RegExpMatchArray) => string;
   merchantGroup?: number;
   amountGroup?: number;
   last4Group?: number;
@@ -77,9 +80,13 @@ export function createDeclarativeBankParser(config: DeclarativeBankConfig): Bank
 
         const paymentMethod =
           rule.paymentMethod ?? detectPaymentMethod(msg.body, msg.packageName);
-        const merchant = rule.merchantGroup && match[rule.merchantGroup]
-          ? cleanMerchantName(match[rule.merchantGroup])
-          : extractGenericMerchant(msg.body, type);
+        const merchant = rule.merchant
+          ? rule.merchant
+          : rule.formatMerchant
+            ? cleanMerchantName(rule.formatMerchant(match))
+            : rule.merchantGroup && match[rule.merchantGroup]
+              ? cleanMerchantName(match[rule.merchantGroup])
+              : extractGenericMerchant(msg.body, type);
 
         return {
           amount: Math.round(amount * 100) / 100,
@@ -91,7 +98,7 @@ export function createDeclarativeBankParser(config: DeclarativeBankConfig): Bank
           accountLast4:
             (rule.last4Group ? match[rule.last4Group] : undefined) ??
             extractAccountLast4(msg.body),
-          accountType: detectAccountType(msg.body, paymentMethod),
+          accountType: rule.accountType ?? detectAccountType(msg.body, paymentMethod),
           balance: extractBalance(msg.body),
           referenceId:
             (rule.refGroup ? match[rule.refGroup] : undefined) ?? extractReferenceId(msg.body),

@@ -8,9 +8,20 @@ export const hdfcParser = createDeclarativeBankParser({
   bodyKeywords: [/\bhdfc\s*bank\b/i],
   rules: [
     {
+      // "Payment of Rs.12,400.00 received towards your HDFC Bank Credit Card XX8821"
+      pattern:
+        /(?:payment|repayment)\s+(?:of\s+)?(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?).*?\b(?:HDFC\s+Bank\s+)?Credit\s*Card(?:\s+(?:no\.?\s*|ending\s+)?[*xX]*(\d{4}))?/i,
+      type: 'credit',
+      paymentMethod: 'Card',
+      accountType: 'credit_card',
+      merchant: 'HDFC Credit Card',
+      amountGroup: 1,
+      last4Group: 2,
+    },
+    {
       // "Spent Rs.450 On HDFC Bank Card 8821 At SWIGGY on 2026-11-25"
       pattern:
-        /Spent\s+(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+On\s+HDFC\s+Bank\s+Card\s+[*xX]*(\d{4})\s+At\s+(.+?)(?=\s+on\s+\d{2,4}|\s+Not\s+You|$)/i,
+        /Spent\s+(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+On\s+HDFC\s+Bank\s+(?:Credit\s+)?Card\s+[*xX]*(\d{4})\s+At\s+(.+?)(?=\s+on\s+\d{2,4}|\s+Not\s+You|$)/i,
       type: 'debit',
       paymentMethod: 'Card',
       amountGroup: 1,
@@ -37,12 +48,13 @@ export const hdfcParser = createDeclarativeBankParser({
       merchantGroup: 3,
     },
     {
-      // "INR 85,000.00 credited to HDFC Bank A/c **1234 ... Info: SALARY"
+      // "INR 92,000.00 credited to HDFC Bank A/c **1234 on 01-11-26. Info: ACME TECH SALARY."
       pattern:
-        /(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+credited\s+to\s+(?:HDFC\s+Bank\s+)?(?:a\/c|acct|account)\s+[*xX]*(\d{4})/i,
+        /(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)\s+credited\s+to\s+(?:HDFC\s+Bank\s+)?(?:a\/c|acct|account)\s+[*xX]*(\d{4})(?:[\s\S]*?\bInfo\s*[:\-]\s*([^.\n]+?)(?=\.\s*(?:Avl|Available)|$))?/i,
       type: 'credit',
       amountGroup: 1,
       last4Group: 2,
+      merchantGroup: 3,
     },
   ],
 });

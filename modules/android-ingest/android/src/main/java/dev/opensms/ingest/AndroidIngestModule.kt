@@ -1,0 +1,641 @@
+package dev.opensms.ingest
+
+import android.Manifest
+import android.app.Activity
+import android.app.PendingIntent
+import android.app.role.RoleManager
+import android.content.ComponentName
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.provider.Telephony
+import android.telephony.SubscriptionManager
+import androidx.core.content.ContextCompat
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.exception.Exceptions
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+
+class AndroidIngestModule : Module() {
+  companion object {
+    private const val REQ_CODE_DEFAULT_SMS_ROLE = 49102
+  }
+
+  private val context: Context
+    get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+
+  private var pendingDefaultSmsPromise: Promise? = null
+
+  private fun checkNotificationAccessEnabled(ctx: Context): Boolean {
+    val flat = Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners")
+      ?: return false
+    if (flat.isBlank()) return false
+
+    val targetComponent = ComponentName(ctx, SpendNotificationListener::class.java).flattenToString()
+    return flat.split(':').any { raw ->
+      val trimmed = raw.trim()
+      if (trimmed.isEmpty()) return@any false
+      val parsed = ComponentName.unflattenFromString(trimmed)
+      parsed?.packageName == ctx.packageName || trimmed.equals(targetComponent, ignoreCase = true)
+    }
+  }
+
+  private fun hasPermission(ctx: Context, permission: String): Boolean {
+    return ContextCompat.checkSelfPermission(ctx, permission) == PackageManager.PERMISSION_GRANTED
+  }
+
+  private fun normalizeAddrComparable(raw: String): String {
+    val trimmed = raw.trim()
+    val digits = trimmed.filter { it.isDigit() }
+    return if (digits.length >= 7) digits.takeLast(10) else trimmed.lowercase()
+  }
+
+  private fun deleteByIdsInChunks(ctx: Context, uri: Uri, idColumn: String, ids: List<String>): Int {
+    if (ids.isEmpty()) return 0
+    var deleted = 0
+    val chunkSize = 150
+    var idx = 0
+    while (idx < ids.size) {
+      val batch = ids.subList(idx, minOf(idx + chunkSize, ids.size))
+      val placeholders = batch.joinToString(",") { "?" }
+      deleted += try {
+        ctx.contentResolver.delete(uri, "$idColumn IN ($placeholders)", batch.toTypedArray())
+      } catch (_: Throwable) {
+        0
+      }
+      idx += chunkSize
+    }
+    return deleted
+  }
+
+  override fun definition() = ModuleDefinition {
+    Name("AndroidIngest")
+
+    Events("onIncomingMessage")
+
+    OnStartObserving {
+      IngestPendingQueue.setForeground(true)
+      IngestPendingQueue.setEmitter { payload ->
+        if (!appContext.hasActiveReactInstance) {
+          return@setEmitter false
+        }
+        sendEvent("onIncomingMessage", payload.toMap())
+        true
+      }
+    }
+
+    OnStopObserving {
+      IngestPendingQueue.setEmitter(null)
+    }
+
+    OnActivityEntersForeground {
+      IngestPendingQueue.setForeground(true)
+    }
+
+    OnActivityEntersBackground {
+      IngestPendingQueue.setForeground(false)
+    }
+
+    OnDestroy {
+      IngestPendingQueue.setForeground(false)
+      IngestPendingQueue.setEmitter(null)
+      pendingDefaultSmsPromise = null
+    }
+
+    OnActivityResult { _, payload ->
+      if (payload.requestCode == REQ_CODE_DEFAULT_SMS_ROLE) {
+        val promise = pendingDefaultSmsPromise
+        pendingDefaultSmsPromise = null
+        val granted = try {
+          IngestPendingQueue.isDefaultSmsApp(context) || payload.resultCode == Activity.RESULT_OK
+        } catch (_: Throwable) {
+          false
+        }
+        promise?.resolve(granted)
+      }
+    }
+
+    Function("isDefaultSmsApp") {
+      IngestPendingQueue.isDefaultSmsApp(context)
+    }
+
+    AsyncFunction("requestDefaultSmsRole") { promise: Promise ->
+      val ctx = context
+      if (IngestPendingQueue.isDefaultSmsApp(ctx)) {
+        promise.resolve(true)
+        return@AsyncFunction
+      }
+
+      val activity = appContext.currentActivity
+      if (activity == null) {
+        promise.resolve(false)
+        return@AsyncFunction
+      }
+
+      try {
+        pendingDefaultSmsPromise?.resolve(false)
+        pendingDefaultSmsPromise = promise
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          val roleManager = ctx.getSystemService(RoleManager::class.java)
+          if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_SMS)) {
+            val roleIntent = roleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)
+            activity.startActivityForResult(roleIntent, REQ_CODE_DEFAULT_SMS_ROLE)
+            return@AsyncFunction
+          }
+        }
+
+        val legacyIntent = Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT).apply {
+          putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, ctx.packageName)
+        }
+        activity.startActivityForResult(legacyIntent, REQ_CODE_DEFAULT_SMS_ROLE)
+      } catch (_: Throwable) {
+        pendingDefaultSmsPromise = null
+        promise.resolve(false)
+      }
+    }
+
+    Function("isNotificationAccessEnabled") {
+      checkNotificationAccessEnabled(context)
+    }
+
+    Function("canPostNotifications") {
+      SmsNotificationHelper.hasPostNotificationsPermission(context)
+    }
+
+    Function("openAppNotificationSettings") {
+      val ctx = context
+      try {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+          }
+        } else {
+          Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", ctx.packageName, null)
+          )
+        }
+        val currentActivity = appContext.currentActivity
+        if (currentActivity != null) {
+          currentActivity.startActivity(intent)
+        } else {
+          ctx.startActivity(intent.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+        }
+      } catch (_: Throwable) {
+        val fallback = Intent(
+          Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+          Uri.fromParts("package", ctx.packageName, null)
+        ).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        ctx.startActivity(fallback)
+      }
+    }
+
+    Function("openNotificationAccessSettings") {
+      val ctx = context
+      try {
+        val currentActivity = appContext.currentActivity
+        if (currentActivity != null) {
+          currentActivity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        } else {
+          ctx.startActivity(
+            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+          )
+        }
+      } catch (_: Throwable) {
+        val fallback = Intent(
+          Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+          Uri.fromParts("package", ctx.packageName, null)
+        ).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        ctx.startActivity(fallback)
+      }
+    }
+
+    AsyncFunction("getHistoricalSms") { sinceTimestamp: Long?, limit: Int? ->
+      val ctx = context
+      if (!hasPermission(ctx, Manifest.permission.READ_SMS)) {
+        throw SecurityException("READ_SMS permission not granted")
+      }
+
+      val effectiveSince = sinceTimestamp ?: (System.currentTimeMillis() - 90L * 86_400_000L)
+      val maxRows = (limit ?: 2500).coerceIn(1, 5000)
+      val collected = ArrayList<IngestMessageRecord>()
+
+      // 1. Read standard Android Telephony SMS (both INBOX & SENT so Google Messages threads stay synced)
+      val smsProjection = arrayOf(
+        Telephony.Sms._ID,
+        Telephony.Sms.ADDRESS,
+        Telephony.Sms.BODY,
+        Telephony.Sms.DATE,
+        Telephony.Sms.TYPE,
+        Telephony.Sms.READ
+      )
+
+      ctx.contentResolver.query(
+        Telephony.Sms.CONTENT_URI,
+        smsProjection,
+        "${Telephony.Sms.DATE} >= ? AND (${Telephony.Sms.TYPE} = ? OR ${Telephony.Sms.TYPE} = ?)",
+        arrayOf(
+          effectiveSince.toString(),
+          Telephony.Sms.MESSAGE_TYPE_INBOX.toString(),
+          Telephony.Sms.MESSAGE_TYPE_SENT.toString()
+        ),
+        "${Telephony.Sms.DATE} DESC"
+      )?.use { cursor ->
+        val idIdx = cursor.getColumnIndex(Telephony.Sms._ID)
+        val addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
+        val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
+        val dateIdx = cursor.getColumnIndex(Telephony.Sms.DATE)
+        val typeIdx = cursor.getColumnIndex(Telephony.Sms.TYPE)
+        val readIdx = cursor.getColumnIndex(Telephony.Sms.READ)
+
+        while (cursor.moveToNext() && collected.size < maxRows) {
+          val id = if (idIdx >= 0) cursor.getLong(idIdx) else 0L
+          val address = if (addrIdx >= 0) cursor.getString(addrIdx) ?: "SMS" else "SMS"
+          val body = if (bodyIdx >= 0) cursor.getString(bodyIdx) ?: "" else ""
+          val dateMs = if (dateIdx >= 0) cursor.getLong(dateIdx) else System.currentTimeMillis()
+          val type = if (typeIdx >= 0) cursor.getInt(typeIdx) else Telephony.Sms.MESSAGE_TYPE_INBOX
+          val isOutbound = type == Telephony.Sms.MESSAGE_TYPE_SENT
+          val isRead = isOutbound || (if (readIdx >= 0) cursor.getInt(readIdx) == 1 else false)
+
+          if (body.isBlank()) continue
+
+          collected.add(
+            IngestMessageRecord(
+              source = "sms",
+              sender = address,
+              body = body,
+              timestampMillis = dateMs,
+              direction = if (isOutbound) "outbound" else "inbound",
+              isRead = isRead,
+              deliveryStatus = if (isOutbound) "sent" else "received",
+              systemSmsId = if (id > 0) "sms:$id" else null
+            )
+          )
+        }
+      }
+
+      // 2. Also pull standard MMS messages (text + images) from content://mms
+      val remainingBudget = (maxRows - collected.size).coerceAtLeast(0).coerceAtMost(400)
+      if (remainingBudget > 0) {
+        collected.addAll(MmsPduHelper.queryHistoricalMms(ctx, effectiveSince, remainingBudget))
+      }
+
+      // Return chronological oldest -> newest for clean balances, dedup, and chat timelines
+      collected.sortBy { it.timestampMillis }
+      collected.map { it.toMap() }
+    }
+
+    AsyncFunction("drainPendingQueue") {
+      IngestPendingQueue.drain(context)
+    }
+
+    AsyncFunction("getSimCards") {
+      val ctx = context
+      val hasPerm = hasPermission(ctx, Manifest.permission.READ_PHONE_STATE)
+      val defaultSubId = SubscriptionManager.getDefaultSmsSubscriptionId()
+      if (!hasPerm) {
+        return@AsyncFunction mapOf(
+          "hasPermission" to false,
+          "defaultSubscriptionId" to defaultSubId,
+          "sims" to emptyList<Map<String, Any?>>()
+        )
+      }
+
+      val sims = try {
+        val subMgr = ctx.getSystemService(SubscriptionManager::class.java)
+        val activeList = @Suppress("MissingPermission") subMgr?.activeSubscriptionInfoList.orEmpty()
+        activeList
+          .sortedBy { it.simSlotIndex }
+          .map { info ->
+            val slot = info.simSlotIndex + 1
+            val carrier = info.carrierName?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            val display = info.displayName?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            val label = carrier ?: display ?: "SIM $slot"
+            mapOf(
+              "subscriptionId" to info.subscriptionId,
+              "slotIndex" to slot,
+              "carrierName" to label,
+              "displayName" to (display ?: label),
+              "isDefault" to (info.subscriptionId == defaultSubId)
+            )
+          }
+      } catch (_: Throwable) {
+        emptyList()
+      }
+
+      mapOf(
+        "hasPermission" to true,
+        "defaultSubscriptionId" to defaultSubId,
+        "sims" to sims
+      )
+    }
+
+    AsyncFunction("sendSms") { addresses: List<String>, body: String, subscriptionId: Int? ->
+      val ctx = context
+      if (!hasPermission(ctx, Manifest.permission.SEND_SMS)) {
+        throw SecurityException("SEND_SMS permission not granted")
+      }
+      val cleanAddresses = addresses.map { it.trim() }.filter { it.isNotEmpty() }
+      require(cleanAddresses.isNotEmpty()) { "At least one recipient address is required" }
+      require(body.isNotBlank()) { "Message body cannot be empty" }
+
+      val smsManager = IngestPendingQueue.getSmsManager(ctx, subscriptionId)
+      val now = System.currentTimeMillis()
+      val isDefault = IngestPendingQueue.isDefaultSmsApp(ctx)
+      val insertedIds = ArrayList<String>()
+
+      for (address in cleanAddresses) {
+        val parts = smsManager.divideMessage(body)
+        if (parts.size > 1) {
+          smsManager.sendMultipartTextMessage(address, null, parts, null, null)
+        } else {
+          smsManager.sendTextMessage(address, null, body, null, null)
+        }
+
+        if (isDefault) {
+          val sysId = IngestPendingQueue.insertIntoSystemSmsProvider(
+            context = ctx,
+            uri = Telephony.Sms.Sent.CONTENT_URI,
+            address = address,
+            body = body,
+            timestampMillis = now,
+            type = Telephony.Sms.MESSAGE_TYPE_SENT,
+            read = true,
+            subscriptionId = subscriptionId
+          )
+          if (sysId != null) insertedIds.add(sysId)
+        }
+      }
+
+      mapOf(
+        "status" to "sent",
+        "persistedToSystem" to (insertedIds.isNotEmpty()),
+        "systemSmsIds" to insertedIds,
+        "recipientCount" to cleanAddresses.size
+      )
+    }
+
+    AsyncFunction("sendMms") { addresses: List<String>, body: String, mediaUri: String?, subscriptionId: Int? ->
+      val ctx = context
+      if (!hasPermission(ctx, Manifest.permission.SEND_SMS)) {
+        throw SecurityException("SEND_SMS permission not granted")
+      }
+      val cleanAddresses = addresses.map { it.trim() }.filter { it.isNotEmpty() }
+      require(cleanAddresses.isNotEmpty()) { "At least one recipient address is required" }
+
+      try {
+        val pduUri = MmsPduHelper.buildMmsPduContentUri(ctx, cleanAddresses, body, mediaUri)
+        val smsManager = IngestPendingQueue.getSmsManager(ctx, subscriptionId)
+        val flags = PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+        val sentPendingIntent = PendingIntent.getBroadcast(
+          ctx,
+          (System.currentTimeMillis() % Int.MAX_VALUE).toInt(),
+          Intent("${ctx.packageName}.MMS_SENT"),
+          flags
+        )
+        smsManager.sendMultimediaMessage(ctx, pduUri, null, null, sentPendingIntent)
+
+        mapOf(
+          "status" to "sent",
+          "usedFallbackIntent" to false,
+          "message" to "MMS handed to carrier SmsManager."
+        )
+      } catch (err: Throwable) {
+        mapOf(
+          "status" to "carrier_unavailable",
+          "usedFallbackIntent" to false,
+          "message" to (err.message ?: "Carrier MMS configuration unavailable")
+        )
+      }
+    }
+
+    AsyncFunction("launchMmsIntentFallback") { addresses: List<String>, body: String, mediaUri: String? ->
+      val ctx = context
+      val cleanAddresses = addresses.map { it.trim() }.filter { it.isNotEmpty() }
+      try {
+        val intent = if (!mediaUri.isNullOrBlank()) {
+          Intent(Intent.ACTION_SEND).apply {
+            type = "image/*"
+            putExtra(Intent.EXTRA_STREAM, Uri.parse(mediaUri))
+            putExtra("address", cleanAddresses.joinToString(";"))
+            if (body.isNotBlank()) putExtra(Intent.EXTRA_TEXT, body)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+        } else {
+          Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${cleanAddresses.joinToString(",")}")).apply {
+            putExtra("sms_body", body)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+        }
+        val activity = appContext.currentActivity
+        if (activity != null) {
+          activity.startActivity(Intent.createChooser(intent, "Send MMS"))
+        } else {
+          ctx.startActivity(intent)
+        }
+        true
+      } catch (_: Throwable) {
+        false
+      }
+    }
+
+    AsyncFunction("markThreadRead") { address: String ->
+      val ctx = context
+      SmsNotificationHelper.cancelThreadNotification(ctx, address)
+      if (!IngestPendingQueue.isDefaultSmsApp(ctx)) {
+        return@AsyncFunction false
+      }
+      try {
+        val values = ContentValues().apply {
+          put(Telephony.Sms.READ, 1)
+          put(Telephony.Sms.SEEN, 1)
+        }
+        ctx.contentResolver.update(
+          Telephony.Sms.Inbox.CONTENT_URI,
+          values,
+          "${Telephony.Sms.ADDRESS} = ? AND ${Telephony.Sms.READ} = 0",
+          arrayOf(address)
+        )
+        true
+      } catch (_: Throwable) {
+        false
+      }
+    }
+
+    AsyncFunction("deleteSystemMessages") { items: List<Map<String, Any?>> ->
+      val ctx = context
+      if (!IngestPendingQueue.isDefaultSmsApp(ctx)) {
+        return@AsyncFunction mapOf(
+          "deletedCount" to 0,
+          "isDefaultSmsApp" to false
+        )
+      }
+
+      var deletedCount = 0
+      val touchedAddresses = HashSet<String>()
+
+      for (item in items) {
+        val sysId = (item["systemSmsId"] as? String)?.trim().orEmpty()
+        val addr = (item["address"] as? String)?.trim().orEmpty()
+        val body = (item["body"] as? String)?.trim().orEmpty()
+        val receivedAt = (item["receivedAt"] as? Number)?.toLong() ?: 0L
+        if (addr.isNotEmpty()) touchedAddresses.add(addr)
+
+        var deletedForItem = 0
+        if (sysId.startsWith("sms:")) {
+          val idVal = sysId.removePrefix("sms:").trim()
+          if (idVal.isNotEmpty()) {
+            deletedForItem += try {
+              ctx.contentResolver.delete(
+                Telephony.Sms.CONTENT_URI,
+                "${Telephony.Sms._ID} = ?",
+                arrayOf(idVal)
+              )
+            } catch (_: Throwable) {
+              0
+            }
+          }
+        } else if (sysId.startsWith("mms:")) {
+          val idVal = sysId.removePrefix("mms:").trim()
+          if (idVal.isNotEmpty()) {
+            deletedForItem += try {
+              ctx.contentResolver.delete(
+                Telephony.Mms.CONTENT_URI,
+                "${Telephony.Mms._ID} = ?",
+                arrayOf(idVal)
+              )
+            } catch (_: Throwable) {
+              0
+            }
+          }
+        }
+
+        if (deletedForItem == 0 && receivedAt > 0L && hasPermission(ctx, Manifest.permission.READ_SMS)) {
+          val normTarget = if (addr.isNotEmpty()) normalizeAddrComparable(addr) else ""
+          val matchedSmsIds = ArrayList<String>()
+          try {
+            ctx.contentResolver.query(
+              Telephony.Sms.CONTENT_URI,
+              arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY),
+              "${Telephony.Sms.DATE} BETWEEN ? AND ?",
+              arrayOf((receivedAt - 3500L).toString(), (receivedAt + 3500L).toString()),
+              null
+            )?.use { cursor ->
+              val idIdx = cursor.getColumnIndex(Telephony.Sms._ID)
+              val addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
+              val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
+              while (cursor.moveToNext()) {
+                val rowId = if (idIdx >= 0) cursor.getLong(idIdx).toString() else continue
+                val rowAddr = if (addrIdx >= 0) cursor.getString(addrIdx).orEmpty() else ""
+                val rowBody = if (bodyIdx >= 0) cursor.getString(bodyIdx)?.trim().orEmpty() else ""
+                val addrOk = normTarget.isEmpty() || normalizeAddrComparable(rowAddr) == normTarget
+                val bodyOk = body.isEmpty() || rowBody == body
+                if (addrOk && bodyOk) {
+                  matchedSmsIds.add(rowId)
+                }
+              }
+            }
+          } catch (_: Throwable) {
+            // Keep resilient
+          }
+          if (matchedSmsIds.isNotEmpty()) {
+            deletedForItem += deleteByIdsInChunks(ctx, Telephony.Sms.CONTENT_URI, Telephony.Sms._ID, matchedSmsIds)
+          }
+        }
+
+        deletedCount += deletedForItem
+      }
+
+      for (addr in touchedAddresses) {
+        SmsNotificationHelper.cancelThreadNotification(ctx, addr)
+      }
+
+      mapOf(
+        "deletedCount" to deletedCount,
+        "isDefaultSmsApp" to true
+      )
+    }
+
+    AsyncFunction("deleteSystemThread") { addresses: List<String>, systemSmsIds: List<String> ->
+      val ctx = context
+      if (!IngestPendingQueue.isDefaultSmsApp(ctx)) {
+        return@AsyncFunction mapOf(
+          "deletedCount" to 0,
+          "isDefaultSmsApp" to false
+        )
+      }
+
+      val smsIds = ArrayList<String>()
+      val mmsIds = ArrayList<String>()
+      for (rawId in systemSmsIds) {
+        val clean = rawId.trim()
+        if (clean.startsWith("sms:")) {
+          val idVal = clean.removePrefix("sms:").trim()
+          if (idVal.isNotEmpty()) smsIds.add(idVal)
+        } else if (clean.startsWith("mms:")) {
+          val idVal = clean.removePrefix("mms:").trim()
+          if (idVal.isNotEmpty()) mmsIds.add(idVal)
+        }
+      }
+
+      var deletedCount = 0
+      deletedCount += deleteByIdsInChunks(ctx, Telephony.Sms.CONTENT_URI, Telephony.Sms._ID, smsIds)
+      deletedCount += deleteByIdsInChunks(ctx, Telephony.Mms.CONTENT_URI, Telephony.Mms._ID, mmsIds)
+
+      val normalizedTargets = addresses
+        .map { normalizeAddrComparable(it) }
+        .filter { it.isNotEmpty() }
+        .toSet()
+
+      if (normalizedTargets.isNotEmpty() && hasPermission(ctx, Manifest.permission.READ_SMS)) {
+        val extraSmsIds = ArrayList<String>()
+        try {
+          ctx.contentResolver.query(
+            Telephony.Sms.CONTENT_URI,
+            arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS),
+            null,
+            null,
+            null
+          )?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(Telephony.Sms._ID)
+            val addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
+            while (cursor.moveToNext()) {
+              val rowId = if (idIdx >= 0) cursor.getLong(idIdx).toString() else continue
+              val rowAddr = if (addrIdx >= 0) cursor.getString(addrIdx).orEmpty() else ""
+              if (normalizedTargets.contains(normalizeAddrComparable(rowAddr))) {
+                extraSmsIds.add(rowId)
+              }
+            }
+          }
+        } catch (_: Throwable) {
+          // Keep resilient
+        }
+        if (extraSmsIds.isNotEmpty()) {
+          deletedCount += deleteByIdsInChunks(ctx, Telephony.Sms.CONTENT_URI, Telephony.Sms._ID, extraSmsIds)
+        }
+      }
+
+      for (addr in addresses) {
+        if (addr.isNotBlank()) {
+          SmsNotificationHelper.cancelThreadNotification(ctx, addr)
+        }
+      }
+
+      mapOf(
+        "deletedCount" to deletedCount,
+        "isDefaultSmsApp" to true
+      )
+    }
+  }
+}

@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 
 import {
   computeEnrichmentPatch,
@@ -25,6 +25,7 @@ import {
   startOfMonthMs,
 } from '@/utils/date';
 import { computeMessageFingerprint } from '@/utils/hash';
+import { normalizeThreadAddress } from '@/utils/phone';
 
 import { db } from './client';
 import {
@@ -37,7 +38,6 @@ import {
   rawMessages,
   transactions,
 } from './schema';
-import { buildSampleMessages } from './seed';
 
 export async function ensureBaseSeeds(): Promise<void> {
   const existingCats = await db.select().from(categories);
@@ -60,18 +60,44 @@ export async function ensureBaseSeeds(): Promise<void> {
   const byName = new Map(allCats.map((c) => [c.name.toLowerCase(), c.id]));
 
   const existingRules = await db.select().from(merchantRules);
-  if (existingRules.length === 0) {
-    const ruleValues: Array<{ keyword: string; categoryId: number; isCustom: boolean }> = [];
-    for (const [catName, keywords] of Object.entries(DEFAULT_CATEGORY_KEYWORDS)) {
-      const catId = byName.get(catName.toLowerCase());
-      if (!catId) continue;
-      for (const kw of keywords) {
-        ruleValues.push({ keyword: kw, categoryId: catId, isCustom: false });
+  const existingByKeyword = new Map(existingRules.map((r) => [r.keyword.toLowerCase(), r]));
+  const toInsert: Array<{ keyword: string; categoryId: number; isCustom: boolean }> = [];
+
+  for (const [catName, keywords] of Object.entries(DEFAULT_CATEGORY_KEYWORDS)) {
+    const catId = byName.get(catName.toLowerCase());
+    if (!catId) continue;
+    for (const kw of keywords) {
+      const normalizedKw = kw.trim().toLowerCase();
+      const existing = existingByKeyword.get(normalizedKw);
+      if (!existing) {
+        toInsert.push({ keyword: normalizedKw, categoryId: catId, isCustom: false });
+      } else if (!existing.isCustom && existing.categoryId !== catId) {
+        await db
+          .update(merchantRules)
+          .set({ categoryId: catId })
+          .where(eq(merchantRules.id, existing.id));
       }
     }
-    if (ruleValues.length > 0) {
-      await db.insert(merchantRules).values(ruleValues).onConflictDoNothing();
-    }
+  }
+
+  if (toInsert.length > 0) {
+    await db.insert(merchantRules).values(toInsert).onConflictDoNothing();
+  }
+
+  const missingThread = await db
+    .select({ id: rawMessages.id, sender: rawMessages.sender })
+    .from(rawMessages)
+    .where(sql`${rawMessages.threadAddress} IS NULL OR ${rawMessages.threadAddress} = ''`);
+
+  if (missingThread.length > 0) {
+    db.transaction((tx) => {
+      for (const row of missingThread) {
+        tx.update(rawMessages)
+          .set({ threadAddress: normalizeThreadAddress(row.sender) })
+          .where(eq(rawMessages.id, row.id))
+          .run();
+      }
+    });
   }
 }
 
@@ -126,47 +152,89 @@ export interface IngestOutcome {
 }
 
 /**
- * Parses an incoming SMS or notification and inserts the raw_messages row and
+ * Parses an incoming SMS, MMS, or notification and inserts the raw_messages row and
  * (when applicable) deduplicated transaction + account balance atomically in SQLite.
  */
 export async function insertRawMessageAndTransaction(
   msg: RawInputMessage
 ): Promise<IngestOutcome> {
   await ensureBaseSeeds();
-  const parseResult = parseMessage(msg);
+  const direction = msg.direction ?? 'inbound';
+  const threadAddress = normalizeThreadAddress(msg.sender);
+  const parseResult: ParseResult =
+    direction === 'outbound'
+      ? {
+          bucket: 'personal',
+          reason: 'Outbound sent message',
+          matchedParserId: 'outbound-message',
+        }
+      : parseMessage(msg);
+
   const fingerprint = computeMessageFingerprint(
     msg.source,
-    msg.sender,
-    msg.body,
-    msg.receivedAt
+    threadAddress || msg.sender,
+    msg.body || msg.mediaUri || '',
+    msg.receivedAt,
+    direction
   );
 
   return db.transaction((tx) => {
     const duplicateRaw = tx
-      .select({ id: rawMessages.id })
+      .select({ id: rawMessages.id, bucket: rawMessages.bucket })
       .from(rawMessages)
-      .where(eq(rawMessages.fingerprint, fingerprint))
+      .where(
+        msg.systemSmsId
+          ? sql`(${rawMessages.fingerprint} = ${fingerprint}) OR (${rawMessages.systemSmsId} = ${msg.systemSmsId})`
+          : eq(rawMessages.fingerprint, fingerprint)
+      )
       .limit(1)
       .get();
 
     if (duplicateRaw) {
+      if (
+        (duplicateRaw.bucket === 'personal' || duplicateRaw.bucket === 'promo') &&
+        parseResult.bucket === 'otp'
+      ) {
+        tx.update(rawMessages)
+          .set({
+            bucket: 'otp',
+            otpCode: parseResult.otp?.code ?? null,
+            isArchived: !isWithinMinutes(msg.receivedAt, 15),
+          })
+          .where(eq(rawMessages.id, duplicateRaw.id))
+          .run();
+      }
       return { status: 'skipped_existing', parseResult, rawMessageId: duplicateRaw.id };
     }
+
+    const isRead = direction === 'outbound' ? true : (msg.isRead ?? false);
+    const deliveryStatus =
+      msg.deliveryStatus ?? (direction === 'outbound' ? 'sent' : 'received');
 
     const insertedRaw = tx
       .insert(rawMessages)
       .values({
         source: msg.source,
         sender: msg.sender,
+        threadAddress,
+        direction,
+        deliveryStatus,
         body: msg.body,
+        mediaUri: msg.mediaUri ?? null,
+        mediaMimeType: msg.mediaMimeType ?? null,
         receivedAt: msg.receivedAt,
         bucket: parseResult.bucket,
-        isParsed: parseResult.bucket === 'transaction' && Boolean(parseResult.transaction),
+        isParsed:
+          direction === 'inbound' &&
+          parseResult.bucket === 'transaction' &&
+          Boolean(parseResult.transaction),
+        isRead,
         otpCode: parseResult.otp?.code ?? null,
         billAmount: parseResult.bill?.amount ?? null,
         billDueDate: parseResult.bill?.dueDate ?? null,
         isArchived:
           parseResult.bucket === 'otp' ? !isWithinMinutes(msg.receivedAt, 15) : false,
+        systemSmsId: msg.systemSmsId ?? null,
         fingerprint,
       })
       .returning({ id: rawMessages.id })
@@ -174,7 +242,7 @@ export async function insertRawMessageAndTransaction(
 
     const rawMessageId = insertedRaw.id;
 
-    if (parseResult.bucket !== 'transaction' || !parseResult.transaction) {
+    if (direction === 'outbound' || parseResult.bucket !== 'transaction' || !parseResult.transaction) {
       return { status: 'classified', parseResult, rawMessageId };
     }
 
@@ -313,9 +381,265 @@ export async function ingestBatchMessages(
   return summary;
 }
 
-export async function seedSampleDataset(): Promise<BatchIngestSummary> {
+export async function insertOutboundMessage(params: {
+  source: 'sms' | 'mms';
+  recipientAddress: string;
+  body: string;
+  mediaUri?: string | null;
+  mediaMimeType?: string | null;
+  deliveryStatus?: 'sending' | 'sent' | 'delivered' | 'failed';
+  receivedAt?: number;
+  systemSmsId?: string | null;
+}): Promise<number> {
   await ensureBaseSeeds();
-  return ingestBatchMessages(buildSampleMessages());
+  const receivedAt = params.receivedAt ?? Date.now();
+  const threadAddress = normalizeThreadAddress(params.recipientAddress);
+  const uniqueSuffix = `${receivedAt}_${Math.random().toString(36).slice(2, 8)}`;
+  const fingerprint = computeMessageFingerprint(
+    params.source,
+    threadAddress || params.recipientAddress,
+    `${params.body}|${params.mediaUri ?? ''}|${uniqueSuffix}`,
+    receivedAt,
+    'outbound'
+  );
+
+  const inserted = await db
+    .insert(rawMessages)
+    .values({
+      source: params.source,
+      sender: params.recipientAddress.trim(),
+      threadAddress,
+      direction: 'outbound',
+      deliveryStatus: params.deliveryStatus ?? 'sending',
+      body: params.body,
+      mediaUri: params.mediaUri ?? null,
+      mediaMimeType: params.mediaMimeType ?? null,
+      receivedAt,
+      bucket: 'personal',
+      isParsed: false,
+      isRead: true,
+      otpCode: null,
+      billAmount: null,
+      billDueDate: null,
+      isArchived: false,
+      systemSmsId: params.systemSmsId ?? null,
+      fingerprint,
+    })
+    .returning({ id: rawMessages.id });
+
+  return inserted[0].id;
+}
+
+export async function updateRawMessageDeliveryStatus(
+  id: number,
+  deliveryStatus: 'sending' | 'sent' | 'delivered' | 'failed',
+  systemSmsId?: string | null
+): Promise<void> {
+  await db
+    .update(rawMessages)
+    .set({
+      deliveryStatus,
+      ...(systemSmsId !== undefined ? { systemSmsId } : {}),
+    })
+    .where(eq(rawMessages.id, id));
+}
+
+export async function markThreadMessagesRead(threadAddress: string): Promise<number> {
+  const rawTarget = threadAddress.trim();
+  const normalized = normalizeThreadAddress(rawTarget);
+  const res = await db
+    .update(rawMessages)
+    .set({ isRead: true })
+    .where(
+      and(
+        rawTarget && rawTarget !== normalized
+          ? inArray(rawMessages.threadAddress, [normalized, rawTarget])
+          : eq(rawMessages.threadAddress, normalized),
+        eq(rawMessages.isRead, false)
+      )
+    );
+  return Number((res as { changes?: number } | undefined)?.changes ?? 0);
+}
+
+export async function getRawMessageSnippet(
+  rawMessageId: number
+): Promise<{ sender: string; body: string; source: 'sms' | 'mms' | 'notification' } | null> {
+  const row = await db
+    .select({
+      sender: rawMessages.sender,
+      body: rawMessages.body,
+      source: rawMessages.source,
+    })
+    .from(rawMessages)
+    .where(eq(rawMessages.id, rawMessageId))
+    .limit(1)
+    .get();
+  return row ?? null;
+}
+
+export async function getRawMessageDetails(rawMessageId: number): Promise<RawMessageRow | null> {
+  const row = await db
+    .select()
+    .from(rawMessages)
+    .where(eq(rawMessages.id, rawMessageId))
+    .limit(1)
+    .get();
+  return row ?? null;
+}
+
+export async function markThreadsUnread(threadAddresses: string[]): Promise<number> {
+  if (threadAddresses.length === 0) return 0;
+  let updated = 0;
+
+  db.transaction((tx) => {
+    for (const rawAddr of threadAddresses) {
+      const rawTarget = rawAddr.trim();
+      if (!rawTarget) continue;
+      const normalized = normalizeThreadAddress(rawTarget);
+      const whereThread =
+        rawTarget !== normalized
+          ? inArray(rawMessages.threadAddress, [normalized, rawTarget])
+          : eq(rawMessages.threadAddress, normalized);
+
+      const latestInbound = tx
+        .select({ id: rawMessages.id, isRead: rawMessages.isRead })
+        .from(rawMessages)
+        .where(and(whereThread, eq(rawMessages.direction, 'inbound')))
+        .orderBy(desc(rawMessages.receivedAt))
+        .limit(1)
+        .get();
+
+      const target =
+        latestInbound ??
+        tx
+          .select({ id: rawMessages.id, isRead: rawMessages.isRead })
+          .from(rawMessages)
+          .where(whereThread)
+          .orderBy(desc(rawMessages.receivedAt))
+          .limit(1)
+          .get();
+
+      if (target && target.isRead) {
+        tx.update(rawMessages)
+          .set({ isRead: false })
+          .where(eq(rawMessages.id, target.id))
+          .run();
+        updated++;
+      }
+    }
+  });
+
+  return updated;
+}
+
+export async function setMessagesStarred(
+  messageIds: number[],
+  isStarred: boolean
+): Promise<number> {
+  if (messageIds.length === 0) return 0;
+  const res = await db
+    .update(rawMessages)
+    .set({ isStarred })
+    .where(inArray(rawMessages.id, messageIds));
+  return Number((res as { changes?: number } | undefined)?.changes ?? 0);
+}
+
+export interface DeletedRawMessageDescriptor {
+  id: number;
+  address: string;
+  body: string;
+  receivedAt: number;
+  systemSmsId: string | null;
+}
+
+export async function deleteMessagesByIds(
+  messageIds: number[]
+): Promise<DeletedRawMessageDescriptor[]> {
+  if (messageIds.length === 0) return [];
+  const rows = await db
+    .select({
+      id: rawMessages.id,
+      sender: rawMessages.sender,
+      threadAddress: rawMessages.threadAddress,
+      body: rawMessages.body,
+      receivedAt: rawMessages.receivedAt,
+      systemSmsId: rawMessages.systemSmsId,
+    })
+    .from(rawMessages)
+    .where(inArray(rawMessages.id, messageIds));
+
+  if (rows.length === 0) return [];
+
+  db.transaction((tx) => {
+    tx.delete(rawMessages).where(inArray(rawMessages.id, messageIds)).run();
+  });
+
+  return rows.map((r) => ({
+    id: r.id,
+    address: (r.threadAddress || r.sender).trim(),
+    body: r.body,
+    receivedAt: r.receivedAt,
+    systemSmsId: r.systemSmsId,
+  }));
+}
+
+export async function deleteThreadsByAddresses(threadAddresses: string[]): Promise<{
+  deletedCount: number;
+  systemSmsIds: string[];
+  addresses: string[];
+}> {
+  if (threadAddresses.length === 0) {
+    return { deletedCount: 0, systemSmsIds: [], addresses: [] };
+  }
+
+  const allTargets = Array.from(
+    new Set(
+      threadAddresses.flatMap((addr) => {
+        const raw = addr.trim();
+        const norm = normalizeThreadAddress(raw);
+        return [raw, norm].filter(Boolean);
+      })
+    )
+  );
+
+  if (allTargets.length === 0) {
+    return { deletedCount: 0, systemSmsIds: [], addresses: [] };
+  }
+
+  const rows = await db
+    .select({
+      id: rawMessages.id,
+      systemSmsId: rawMessages.systemSmsId,
+      threadAddress: rawMessages.threadAddress,
+      sender: rawMessages.sender,
+    })
+    .from(rawMessages)
+    .where(inArray(rawMessages.threadAddress, allTargets));
+
+  if (rows.length === 0) {
+    return { deletedCount: 0, systemSmsIds: [], addresses: allTargets };
+  }
+
+  const rowIds = rows.map((r) => r.id);
+  db.transaction((tx) => {
+    tx.delete(rawMessages).where(inArray(rawMessages.id, rowIds)).run();
+  });
+
+  const systemSmsIds = Array.from(
+    new Set(rows.map((r) => r.systemSmsId).filter((v): v is string => Boolean(v)))
+  );
+  const addresses = Array.from(
+    new Set([
+      ...allTargets,
+      ...rows.map((r) => (r.threadAddress || r.sender).trim()).filter(Boolean),
+    ])
+  );
+
+  return {
+    deletedCount: rows.length,
+    systemSmsIds,
+    addresses,
+  };
 }
 
 export interface TransactionDetailItem {
@@ -339,7 +663,7 @@ export interface TransactionDetailItem {
   rawMessageId: number | null;
   rawSender: string | null;
   rawBody: string | null;
-  rawSource: 'sms' | 'notification' | null;
+  rawSource: 'sms' | 'mms' | 'notification' | null;
 }
 
 export interface TransactionFilterOptions {
@@ -643,6 +967,7 @@ export interface MerchantSummary {
   totalSpent: number;
   count: number;
   lastTimestamp: number;
+  categoryName?: string;
 }
 
 export interface RecurringSubscriptionItem {
@@ -664,10 +989,23 @@ export interface CategoryComparisonItem {
   deltaPercent: number | null;
 }
 
+export interface SpendChannelBreakdownItem {
+  key: string;
+  label: string;
+  subtitle: string;
+  totalSpent: number;
+  count: number;
+  sharePercent: number;
+  color: string;
+}
+
 export interface InsightsSummary {
   topMerchants: MerchantSummary[];
   recurringSubscriptions: RecurringSubscriptionItem[];
   categoryComparisons: CategoryComparisonItem[];
+  spendChannels?: SpendChannelBreakdownItem[];
+  creditCardRepaymentsTotal?: number;
+  creditCardRepaymentsCount?: number;
 }
 
 export async function getInsightsSummary(now = Date.now()): Promise<InsightsSummary> {
@@ -859,6 +1197,7 @@ export async function updateTransactionDetails(
 export interface InboxData {
   messages: RawMessageRow[];
   counts: {
+    personal: number;
     transaction: number;
     otp: number;
     bill: number;
@@ -867,7 +1206,7 @@ export interface InboxData {
 }
 
 export async function getTriageBucketMessages(
-  bucket: 'transaction' | 'otp' | 'bill' | 'promo',
+  bucket: 'personal' | 'transaction' | 'otp' | 'bill' | 'promo',
   now = Date.now()
 ): Promise<InboxData> {
   // Auto-archive OTPs older than 15 minutes
@@ -889,6 +1228,7 @@ export async function getTriageBucketMessages(
     .orderBy(desc(rawMessages.receivedAt));
 
   const counts = {
+    personal: 0,
     transaction: 0,
     otp: 0,
     bill: 0,
@@ -987,7 +1327,14 @@ export async function restoreFullBackupData(payload: FullBackupPayload): Promise
       tx.insert(accounts).values(payload.accounts).run();
     }
     if (payload.rawMessages.length > 0) {
-      tx.insert(rawMessages).values(payload.rawMessages).run();
+      tx.insert(rawMessages)
+        .values(
+          payload.rawMessages.map((r) => ({
+            ...r,
+            isStarred: Boolean(r.isStarred),
+          }))
+        )
+        .run();
     }
     if (payload.merchantRules.length > 0) {
       tx.insert(merchantRules).values(payload.merchantRules).run();
@@ -1006,4 +1353,117 @@ export async function clearAllUserData(): Promise<void> {
     tx.delete(merchantRules).where(eq(merchantRules.isCustom, true)).run();
   });
   await ensureBaseSeeds();
+}
+
+export const CURRENT_PARSER_MIGRATION_VERSION = 2;
+
+/**
+ * Re-parses previously ingested transactions against improved regex/merchant/categorizer rules
+ * while preserving user notes and custom merchant rules, and removes false-positive non-transactions.
+ */
+export async function runParserReclassificationMigration(): Promise<{
+  updated: number;
+  removed: number;
+}> {
+  await ensureBaseSeeds();
+
+  let updated = 0;
+  let removed = 0;
+
+  db.transaction((tx) => {
+    const allCats = tx.select().from(categories).all();
+    const allRules = tx.select().from(merchantRules).all();
+
+    const joinedRows = tx
+      .select({
+        txnId: transactions.id,
+        rawMessageId: transactions.rawMessageId,
+        notes: transactions.notes,
+        amount: transactions.amount,
+        type: transactions.type,
+        merchant: transactions.merchant,
+        categoryId: transactions.categoryId,
+        paymentMethod: transactions.paymentMethod,
+        accountId: transactions.accountId,
+        referenceId: transactions.referenceId,
+        sender: rawMessages.sender,
+        body: rawMessages.body,
+        source: rawMessages.source,
+        receivedAt: rawMessages.receivedAt,
+        direction: rawMessages.direction,
+      })
+      .from(transactions)
+      .innerJoin(rawMessages, eq(transactions.rawMessageId, rawMessages.id))
+      .all();
+
+    for (const row of joinedRows) {
+      if (row.direction === 'outbound') continue;
+      const reparsed = parseMessage({
+        source: row.source,
+        sender: row.sender,
+        body: row.body,
+        receivedAt: row.receivedAt,
+        direction: row.direction,
+      });
+
+      if (reparsed.bucket !== 'transaction' || !reparsed.transaction) {
+        if (!row.notes) {
+          tx.delete(transactions).where(eq(transactions.id, row.txnId)).run();
+          tx.update(rawMessages)
+            .set({ bucket: reparsed.bucket, isParsed: false })
+            .where(eq(rawMessages.id, row.rawMessageId!))
+            .run();
+          removed++;
+        }
+        continue;
+      }
+
+      const parsed = reparsed.transaction;
+      const nextCatId = resolveCategoryId(
+        parsed.merchant,
+        row.body,
+        parsed.type,
+        allRules,
+        allCats
+      );
+
+      const nextAccountId =
+        parsed.bankName !== 'Bank / UPI'
+          ? upsertAccountSync(
+              tx,
+              parsed.bankName,
+              parsed.accountLast4,
+              parsed.accountType ?? 'bank',
+              parsed.balance,
+              parsed.timestamp
+            )
+          : row.accountId;
+
+      if (
+        row.amount !== parsed.amount ||
+        row.type !== parsed.type ||
+        row.merchant !== parsed.merchant ||
+        row.categoryId !== nextCatId ||
+        row.paymentMethod !== parsed.paymentMethod ||
+        row.accountId !== nextAccountId ||
+        row.referenceId !== (parsed.referenceId ?? row.referenceId)
+      ) {
+        tx.update(transactions)
+          .set({
+            amount: parsed.amount,
+            type: parsed.type,
+            merchant: parsed.merchant,
+            categoryId: nextCatId,
+            paymentMethod: parsed.paymentMethod,
+            accountId: nextAccountId,
+            referenceId: parsed.referenceId ?? row.referenceId,
+          })
+          .where(eq(transactions.id, row.txnId))
+          .run();
+        updated++;
+      }
+    }
+  });
+
+  return { updated, removed };
 }
