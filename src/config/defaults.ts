@@ -1,7 +1,7 @@
 // src/config/defaults.ts
-import { DB_CONFIG } from '../db/db.config';
-import { PARSER_CONFIG } from '../parser/parser.config';
-import { SERVICES_CONFIG } from '../services/services.config';
+import { DB_CONFIG } from './db/db.config';
+import { PARSER_CONFIG } from './parser/parser.config';
+import { SERVICES_CONFIG } from './service/services.config';
 
 export const DEFAULT_CONFIG = {
   parser: PARSER_CONFIG,

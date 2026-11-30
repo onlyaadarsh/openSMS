@@ -1,52 +1,44 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import {
-  Check,
   CheckSquare,
   Mail,
   MailOpen,
-  MessageSquare,
   Pin,
   PinOff,
   Search,
   Star,
   Trash2,
-  X,
+  X
 } from 'lucide-react-native';
+
 import {
-  memo,
   useCallback,
   useDeferredValue,
   useEffect,
   useMemo,
   useState,
-  useTransition,
+  useTransition
 } from 'react';
+
 import {
-  ActivityIndicator,
   Alert,
   AppState,
   FlatList,
   Pressable,
-  RefreshControl,
-  ScrollView,
   TextInput,
   View
 } from 'react-native';
+
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AppText, Badge, Button, Sheet, SyncProgressOverlay } from '@/components';
+import { AppText, Sheet, SyncProgressOverlay } from '@/components';
 import {
-  type ConversationThreadItem,
-  type FavoriteMessageItem,
-  INITIAL_THREAD_PAGE_SIZE,
   markThreadsUnread,
-  type MessageFilterCategory,
   prefetchChatThread,
   setMessagesStarred,
-  THREAD_PAGE_STEP,
   useLiveConversationThreads,
-  useLiveFavoriteMessages,
+  useLiveFavoriteMessages
 } from '@/db';
 
 import {
@@ -60,394 +52,17 @@ import {
   useContactDirectory,
 } from '@/services';
 
+import { FilterChipStrip } from '@/components/filter/FilterChipStrip';
+import { FavoriteMessageCard } from '@/components/Messages/FabMessage';
+import { ThreadFeed } from '@/components/Messages/ThreadFeed';
+import { MessageFilterCategory } from '@/shared/constants';
+import { INITIAL_THREAD_PAGE_SIZE, THREAD_PAGE_STEP } from '@/shared/constants/db.constant';
 import { useAppStore } from '@/store';
 import { useTheme } from '@/theme';
-import { formatFullDate, formatShortDate, formatTimeOnly, startOfDayMs } from '@/utils/date';
-import { getContactInitials, normalizeThreadAddress } from '@/utils/phone';
+import { startOfDayMs } from '@/utils/date';
+import { normalizeThreadAddress } from '@/utils/phone';
 
-const BASE_FILTER_CHIPS: Array<{ id: MessageFilterCategory; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'personal', label: 'Personal' },
-  { id: 'finance', label: 'Finance' },
-  { id: 'otp', label: 'OTPs' },
-  { id: 'promo', label: 'Promotions' },
-];
 
-function formatThreadTime(ts: number, todayStart: number): string {
-  if (ts >= todayStart) return formatTimeOnly(ts);
-  if (ts >= todayStart - 86_400_000) return 'Yesterday';
-  return formatShortDate(ts);
-}
-
-interface FilterChipStripProps {
-  selectedFilter: MessageFilterCategory;
-  favCount: number;
-  primaryColor: string;
-  secondaryColor: string;
-  onSelect: (filter: MessageFilterCategory) => void;
-}
-
-const FilterChipStrip = memo(function FilterChipStrip({
-  selectedFilter,
-  favCount,
-  primaryColor,
-  secondaryColor,
-  onSelect,
-}: FilterChipStripProps) {
-  const chips = useMemo(
-    () =>
-      favCount > 0 || selectedFilter === 'fav'
-        ? [...BASE_FILTER_CHIPS, { id: 'fav' as const, label: `Fav (${favCount})` }]
-        : BASE_FILTER_CHIPS,
-    [favCount, selectedFilter]
-  );
-
-  return (
-    <View className="pb-2">
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}>
-        {chips.map((chip) => {
-          const active = selectedFilter === chip.id;
-          return (
-            <Pressable
-              key={chip.id}
-              onPress={() => onSelect(chip.id)}
-              className={`flex-row items-center gap-1.5 rounded-full border px-3.5 py-1.5 active:opacity-75 ${active ? 'border-accent bg-accentMuted' : 'border-border bg-surface'
-                }`}>
-              {chip.id === 'fav' ? (
-                <Star
-                  size={12}
-                  color={active ? primaryColor : secondaryColor}
-                  fill={active ? primaryColor : 'transparent'}
-                />
-              ) : null}
-              <AppText
-                variant="caption"
-                weight="600"
-                colorRole={active ? 'accent' : 'secondary'}>
-                {chip.label}
-              </AppText>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-    </View>
-  );
-});
-
-interface ThreadRowItemProps {
-  threadAddress: string;
-  displayName: string;
-  initials: string;
-  timeLabel: string;
-  preview: string;
-  isUnread: boolean;
-  isPinned: boolean;
-  selectMode: boolean;
-  isSelected: boolean;
-  primaryColor: string;
-  onPrimaryColor: string;
-  onPress: (threadAddress: string, displayName: string) => void;
-  onLongPress: (
-    threadAddress: string,
-    displayName: string,
-    isUnread: boolean,
-    isPinned: boolean
-  ) => void;
-}
-
-const ThreadRowItem = memo(function ThreadRowItem({
-  threadAddress,
-  displayName,
-  initials,
-  timeLabel,
-  preview,
-  isUnread,
-  isPinned,
-  selectMode,
-  isSelected,
-  primaryColor,
-  onPrimaryColor,
-  onPress,
-  onLongPress,
-}: ThreadRowItemProps) {
-  return (
-    <Pressable
-      onPress={() => onPress(threadAddress, displayName)}
-      onLongPress={() => onLongPress(threadAddress, displayName, isUnread, isPinned)}
-      delayLongPress={260}
-      className={`flex-row items-center gap-3.5 border-b border-border px-4 py-3.5 active:opacity-75 ${isSelected ? 'bg-accentMuted/40' : ''
-        }`}>
-      {selectMode ? (
-        <View
-          className={`h-6 w-6 items-center justify-center rounded-full border ${isSelected ? 'border-accent bg-accent' : 'border-borderStrong bg-surface'
-            }`}>
-          {isSelected ? <Check size={14} color={onPrimaryColor} strokeWidth={2.5} /> : null}
-        </View>
-      ) : null}
-
-      <View
-        className={`h-11 w-11 items-center justify-center rounded-full border ${isUnread ? 'border-accent bg-accentMuted' : 'border-border bg-elevated'
-          }`}>
-        <AppText
-          variant="body"
-          weight="700"
-          colorRole={isUnread ? 'accent' : 'secondary'}>
-          {initials}
-        </AppText>
-      </View>
-
-      <View className="flex-1">
-        <View className="flex-row items-center justify-between gap-2">
-          <AppText
-            variant="body"
-            weight={isUnread ? '700' : '600'}
-            numberOfLines={1}
-            className="flex-1 text-[15px]">
-            {displayName}
-          </AppText>
-          <View className="flex-row items-center gap-1.5">
-            {isPinned ? <Pin size={12} color={primaryColor} /> : null}
-            <AppText
-              variant="caption"
-              colorRole={isUnread ? 'accent' : 'muted'}
-              weight={isUnread ? '600' : '400'}
-              tabular>
-              {timeLabel}
-            </AppText>
-          </View>
-        </View>
-
-        <View className="mt-0.5 flex-row items-center justify-between gap-3">
-          <AppText
-            variant="caption"
-            colorRole={isUnread ? 'primary' : 'secondary'}
-            weight={isUnread ? '500' : '400'}
-            numberOfLines={1}
-            className="flex-1 text-[13px]">
-            {preview}
-          </AppText>
-          {isUnread ? <View className="h-2.5 w-2.5 rounded-full bg-accent" /> : null}
-        </View>
-      </View>
-    </Pressable>
-  );
-});
-
-interface ThreadFeedProps {
-  appliedFilter: MessageFilterCategory;
-  threads: ConversationThreadItem[];
-  nameMap: Record<string, string>;
-  todayStart: number;
-  totalMessageCount: number;
-  isLoading: boolean;
-  isLoadingMore: boolean;
-  isBackgroundSyncing: boolean;
-  hasMore: boolean;
-  refreshing: boolean;
-  primaryColor: string;
-  onPrimaryColor: string;
-  mutedColor: string;
-  hasPermission: boolean;
-  pinnedSet: Set<string>;
-  selectMode: boolean;
-  selectedAddrs: Set<string>;
-  onRefresh: () => void;
-  onLoadMore: () => void;
-  onQuickSync: () => void;
-  onOpenThread: (threadAddress: string, displayName: string) => void;
-  onLongPressThread: (
-    threadAddress: string,
-    displayName: string,
-    isUnread: boolean,
-    isPinned: boolean
-  ) => void;
-}
-
-const ThreadFeed = memo(function ThreadFeed({
-  appliedFilter,
-  threads,
-  nameMap,
-  todayStart,
-  totalMessageCount,
-  isLoading,
-  isLoadingMore,
-  isBackgroundSyncing,
-  hasMore,
-  refreshing,
-  primaryColor,
-  onPrimaryColor,
-  mutedColor,
-  hasPermission,
-  pinnedSet,
-  selectMode,
-  selectedAddrs,
-  onRefresh,
-  onLoadMore,
-  onQuickSync,
-  onOpenThread,
-  onLongPressThread,
-}: ThreadFeedProps) {
-  const keyExtractor = useCallback(
-    (item: ConversationThreadItem) => `${item.threadAddress}:${item.unreadCount > 0 ? 1 : 0}`,
-    []
-  );
-
-  const renderThread = useCallback(
-    ({ item }: { item: ConversationThreadItem }) => {
-      const displayName = resolveContactDisplayName(item.threadAddress, nameMap);
-      const initials = getContactInitials(displayName || item.displayAddress);
-      const isUnread = item.unreadCount > 0;
-      const normAddr = normalizeThreadAddress(item.threadAddress) || item.threadAddress;
-      const isPinned = pinnedSet.has(normAddr);
-      const isSelected = selectMode && selectedAddrs.has(item.threadAddress);
-      const isOutbound = item.latestMessage.direction === 'outbound';
-      const hasMedia = Boolean(item.latestMessage.mediaUri);
-      const rawPreview = hasMedia
-        ? item.latestMessage.body === 'Photo attachment'
-          ? 'Photo'
-          : `Photo · ${item.latestMessage.body}`
-        : item.latestMessage.body;
-      const preview = isOutbound ? `You: ${rawPreview}` : rawPreview;
-
-      return (
-        <ThreadRowItem
-          threadAddress={item.threadAddress}
-          displayName={displayName}
-          initials={initials}
-          timeLabel={formatThreadTime(item.latestMessage.receivedAt, todayStart)}
-          preview={preview}
-          isUnread={isUnread}
-          isPinned={isPinned}
-          selectMode={selectMode}
-          isSelected={isSelected}
-          primaryColor={primaryColor}
-          onPrimaryColor={onPrimaryColor}
-          onPress={onOpenThread}
-          onLongPress={onLongPressThread}
-        />
-      );
-    },
-    [
-      nameMap,
-      todayStart,
-      pinnedSet,
-      selectMode,
-      selectedAddrs,
-      primaryColor,
-      onPrimaryColor,
-      onOpenThread,
-      onLongPressThread,
-    ]
-  );
-
-  if ((isLoading || (isBackgroundSyncing && totalMessageCount === 0)) && threads.length === 0) {
-    return (
-      <View className="flex-1 items-center justify-center px-6">
-        <ActivityIndicator size="small" color={primaryColor} />
-        {isBackgroundSyncing ? (
-          <AppText variant="caption" colorRole="secondary" className="mt-2.5 text-center">
-            Syncing recent messages in the background...
-          </AppText>
-        ) : null}
-      </View>
-    );
-  }
-
-  const filterLabel =
-    appliedFilter === 'otp'
-      ? 'OTP'
-      : BASE_FILTER_CHIPS.find((c) => c.id === appliedFilter)?.label ?? 'All';
-
-  return (
-    <FlatList
-      key={appliedFilter}
-      data={threads}
-      extraData={{ selectMode, selectedAddrs, threads }}
-      keyExtractor={keyExtractor}
-      renderItem={renderThread}
-      onEndReached={onLoadMore}
-      onEndReachedThreshold={0.8}
-      initialNumToRender={12}
-      maxToRenderPerBatch={10}
-      updateCellsBatchingPeriod={40}
-      windowSize={7}
-      removeClippedSubviews={false}
-      keyboardShouldPersistTaps="handled"
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={onRefresh}
-          tintColor={primaryColor}
-        />
-      }
-      ListFooterComponent={
-        threads.length > 0 ? (
-          isLoadingMore ? (
-            <View className="flex-row items-center justify-center gap-2 py-4">
-              <ActivityIndicator size="small" color={mutedColor} />
-              <AppText variant="caption" colorRole="muted">
-                Loading more...
-              </AppText>
-            </View>
-          ) : hasMore ? (
-            <Pressable
-              onPress={onLoadMore}
-              className="items-center justify-center py-4 active:opacity-75">
-              <AppText variant="caption" weight="600" colorRole="accent">
-                Load more conversations
-              </AppText>
-            </Pressable>
-          ) : (
-            <View className="items-center justify-center py-4">
-              <AppText variant="caption" colorRole="muted">
-                Showing all {threads.length}{' '}
-                {appliedFilter === 'all' ? '' : `${filterLabel} `}
-                conversation{threads.length === 1 ? '' : 's'}
-              </AppText>
-            </View>
-          )
-        ) : undefined
-      }
-      contentContainerStyle={{
-        flexGrow: threads.length === 0 ? 1 : undefined,
-        paddingBottom: 24,
-      }}
-      ListEmptyComponent={
-        <View className="flex-1 items-center justify-center px-8 py-16">
-          <View className="h-14 w-14 items-center justify-center rounded-2xl border border-border bg-surface">
-            <MessageSquare size={24} color={mutedColor} strokeWidth={1.7} />
-          </View>
-          <AppText variant="subtitle" className="mt-4 text-center">
-            {totalMessageCount === 0
-              ? 'No messages synced yet'
-              : 'No conversations match your filter'}
-          </AppText>
-          <AppText
-            variant="body"
-            colorRole="secondary"
-            className="mt-1.5 text-center leading-[20px]">
-            {totalMessageCount === 0
-              ? 'Grant Default SMS or SMS/Notification access to view your real inbox messages and financial insights.'
-              : 'Try switching filter chips or clearing your search query.'}
-          </AppText>
-          {totalMessageCount === 0 ? (
-            <View className="mt-5 w-full max-w-[240px]">
-              <Button
-                label={hasPermission ? 'Sync Past SMS' : 'Grant Permissions'}
-                onPress={onQuickSync}
-                fullWidth
-              />
-            </View>
-          ) : null}
-        </View>
-      }
-    />
-  );
-});
 
 export default function MessagesScreen() {
   const { theme } = useTheme();
@@ -462,8 +77,8 @@ export default function MessagesScreen() {
   const { nameMap, refresh: refreshContacts } = useContactDirectory();
 
   // Separate immediate chip feedback from concurrent list updates to keep chip taps non-blocking.
-  const [selectedFilter, setSelectedFilter] = useState<MessageFilterCategory>('all');
-  const [appliedFilter, setAppliedFilter] = useState<MessageFilterCategory>('all');
+  const [selectedFilter, setSelectedFilter] = useState<MessageFilterCategory>(MessageFilterCategory.ALL);
+  const [appliedFilter, setAppliedFilter] = useState<MessageFilterCategory>(MessageFilterCategory.ALL);
   const [pageSize, setPageSize] = useState(INITIAL_THREAD_PAGE_SIZE);
   const [isFilterPending, startFilterTransition] = useTransition();
 
@@ -482,6 +97,7 @@ export default function MessagesScreen() {
     isUnread: boolean;
     isPinned: boolean;
   } | null>(null);
+
   const [selectMode, setSelectMode] = useState(false);
   const [selectedAddrs, setSelectedAddrs] = useState<Set<string>>(() => new Set());
 
@@ -489,9 +105,9 @@ export default function MessagesScreen() {
     useLiveFavoriteMessages();
 
   useEffect(() => {
-    if (appliedFilter === 'fav' && favCount === 0 && !favLoading) {
-      setSelectedFilter('all');
-      setAppliedFilter('all');
+    if (appliedFilter === MessageFilterCategory.FAV && favCount === 0 && !favLoading) {
+      setSelectedFilter(MessageFilterCategory.ALL);
+      setAppliedFilter(MessageFilterCategory.ALL);
     }
   }, [appliedFilter, favCount, favLoading]);
 
@@ -748,55 +364,7 @@ export default function MessagesScreen() {
     [bumpMessageVersion]
   );
 
-  const renderFavMessage = useCallback(
-    ({ item }: { item: FavoriteMessageItem }) => {
-      const displayName = resolveContactDisplayName(item.threadAddress, nameMap);
-      const initials = getContactInitials(displayName || item.sender);
-      const timeLabel = formatFullDate(item.receivedAt);
 
-      return (
-        <Pressable
-          onPress={() => handleOpenThread(item.threadAddress, displayName)}
-          className="border-b border-border px-4 py-3.5 active:opacity-75">
-          <View className="flex-row items-center gap-3">
-            <View className="h-10 w-10 items-center justify-center rounded-full border border-border bg-accentMuted">
-              <AppText variant="caption" weight="700" colorRole="accent">
-                {initials}
-              </AppText>
-            </View>
-            <View className="flex-1">
-              <View className="flex-row items-center justify-between gap-2">
-                <AppText variant="body" weight="700" numberOfLines={1} className="flex-1">
-                  {displayName}
-                </AppText>
-                <Pressable
-                  onPress={() => handleUnfavMessage(item.id)}
-                  hitSlop={10}
-                  accessibilityLabel="Remove from Fav"
-                  className="p-1 active:opacity-70">
-                  <Star
-                    size={16}
-                    color={theme.colors.primary}
-                    fill={theme.colors.primary}
-                  />
-                </Pressable>
-              </View>
-              <View className="flex-row items-center gap-2">
-                <AppText variant="caption" colorRole="muted" tabular>
-                  {timeLabel}
-                </AppText>
-                <Badge label={item.bucket.toUpperCase()} tone="neutral" />
-              </View>
-            </View>
-          </View>
-          <AppText variant="body" colorRole="primary" className="mt-2 leading-[20px]">
-            {item.body}
-          </AppText>
-        </Pressable>
-      );
-    },
-    [nameMap, handleOpenThread, handleUnfavMessage, theme.colors.primary]
-  );
 
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-bg">
@@ -879,7 +447,14 @@ export default function MessagesScreen() {
           <FlatList
             data={filteredFavMessages}
             keyExtractor={(item) => String(item.id)}
-            renderItem={renderFavMessage}
+            renderItem={({ item }) => (
+              <FavoriteMessageCard
+                item={item}
+                nameMap={nameMap}
+                onOpenThread={handleOpenThread}
+                onUnfavMessage={handleUnfavMessage}
+              />
+            )}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{
               flexGrow: filteredFavMessages.length === 0 ? 1 : undefined,
@@ -1058,6 +633,7 @@ export default function MessagesScreen() {
         done={syncDone}
         onContinue={() => setSyncVisible(false)}
       />
+
     </SafeAreaView>
   );
 }

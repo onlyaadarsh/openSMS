@@ -36,6 +36,48 @@ export const unstable_settings = {
   anchor: '(tabs)',
 };
 
+import { memo } from 'react';
+
+const AppNavigator = memo(function AppNavigator({
+  hasCompletedOnboarding,
+}: {
+  hasCompletedOnboarding: boolean;
+}) {
+  const { theme } = useTheme();
+
+  return (
+    <Stack
+      screenOptions={{
+        headerShown: false,
+        contentStyle: {
+          backgroundColor: theme.colors.background,
+        },
+        animation: 'slide_from_right',
+      }}
+    >
+      <Stack.Protected guard={hasCompletedOnboarding}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="chat/[address]" />
+        <Stack.Screen name="compose" />
+        <Stack.Screen name="settings/theme" />
+        <Stack.Screen name="settings/budgets" />
+        <Stack.Screen name="settings/notifications" />
+        <Stack.Screen name="settings/permissions" />
+        <Stack.Screen name="settings/privacy" />
+        <Stack.Screen name="settings/emergency-alerts" />
+        <Stack.Screen name="settings/privacy-policy" />
+        <Stack.Screen name="settings/user-agreement" />
+      </Stack.Protected>
+
+      <Stack.Protected guard={!hasCompletedOnboarding}>
+        <Stack.Screen name="onboarding" />
+      </Stack.Protected>
+    </Stack>
+  );
+});
+
+SplashScreen.preventAutoHideAsync().catch(() => { });
+
 function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
   const { theme } = useTheme();
   const { success, error } = useMigrations(readyDb, migrations);
@@ -93,8 +135,12 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
       }
       setDbReady(true);
     };
-    migrateIfNeeded().catch(() => {
-      if (mounted) setDbReady(true);
+
+    migrateIfNeeded().catch((error) => {
+      console.error('App database initialization failed:', error);
+      if (mounted) {
+        setDbReady(true);
+      }
     });
     return () => {
       mounted = false;
@@ -182,10 +228,9 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
   ]);
 
   useEffect(() => {
-    if (hydrated && (dbReady || error)) {
-      SplashScreen.hideAsync().catch(() => { });
-    }
-  }, [hydrated, dbReady, error]);
+    if (!hydrated || !dbReady) return;
+    SplashScreen.hideAsync();
+  }, [hydrated, dbReady]);
 
   if (error) {
     return (
@@ -207,34 +252,7 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
   return (
     <>
       <StatusBar style={theme.isDark ? 'light' : 'dark'} />
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: theme.colors.background },
-          animation: 'slide_from_right',
-        }}>
-        <Stack.Protected guard={hasCompletedOnboarding}>
-          <Stack.Screen name="(tabs)" />
-          <Stack.Screen name="chat/[address]" />
-          <Stack.Screen
-            name="compose"
-            options={{
-              animation: 'slide_from_bottom',
-            }}
-          />
-          <Stack.Screen name="settings/theme" />
-          <Stack.Screen name="settings/budgets" />
-          <Stack.Screen name="settings/notifications" />
-          <Stack.Screen name="settings/permissions" />
-          <Stack.Screen name="settings/privacy" />
-          <Stack.Screen name="settings/emergency-alerts" />
-          <Stack.Screen name="settings/privacy-policy" />
-          <Stack.Screen name="settings/user-agreement" />
-        </Stack.Protected>
-        <Stack.Protected guard={!hasCompletedOnboarding}>
-          <Stack.Screen name="onboarding" />
-        </Stack.Protected>
-      </Stack>
+      <AppNavigator hasCompletedOnboarding={hasCompletedOnboarding} />
     </>
   );
 }
@@ -253,7 +271,7 @@ function DatabaseBootstrap() {
       .catch((err) => {
         if (active) {
           setInitError(err instanceof Error ? err : new Error(String(err)));
-          SplashScreen.hideAsync().catch(() => { });
+          // SplashScreen.hideAsync().catch(() => { });
         }
       });
     return () => {

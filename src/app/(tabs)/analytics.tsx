@@ -28,22 +28,18 @@ import {
   useLiveDashboardData,
 } from '@/db';
 
+import {
+  ACCOUNTS_STRIP_STYLE,
+  ANALYTICS_SCROLL_STYLE, HERO_AMOUNT_STYLE,
+  HERO_BUDGET_TEXT_STYLE, HERO_CHIP_STYLE,
+  HERO_CHIP_TEXT_STYLE,
+  HERO_LABEL_STYLE, HERO_TRACK_STYLE, MONTHS, WEEKDAYS
+} from '@/shared/constants';
+
 import { useAppStore, useFilterStore } from '@/store';
 import { useTheme } from '@/theme';
 import { formatCurrency } from '@/utils/currency';
 import { formatShortDate } from '@/utils/date';
-
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-const HERO_LABEL_STYLE = { opacity: 0.78 } as const;
-const HERO_AMOUNT_STYLE = { fontSize: 28, lineHeight: 33 } as const;
-const HERO_CHIP_STYLE = { backgroundColor: 'rgba(0,0,0,0.14)' } as const;
-const HERO_CHIP_TEXT_STYLE = { fontSize: 11 } as const;
-const HERO_BUDGET_TEXT_STYLE = { fontSize: 11, opacity: 0.85 } as const;
-const HERO_TRACK_STYLE = { backgroundColor: 'rgba(0,0,0,0.18)' } as const;
-const ANALYTICS_SCROLL_STYLE = { paddingHorizontal: 16, paddingBottom: 28, gap: 14 } as const;
-const ACCOUNTS_STRIP_STYLE = { gap: 10 } as const;
 
 export default function AnalyticsScreen() {
   const { theme } = useTheme();

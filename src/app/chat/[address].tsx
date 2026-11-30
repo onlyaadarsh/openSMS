@@ -3,25 +3,23 @@ import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   ArrowLeft,
-  Check,
   CheckSquare,
   Copy,
   Forward,
   Info,
   Star,
   Trash2,
-  X,
+  X
 } from 'lucide-react-native';
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  View,
+  View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -32,6 +30,7 @@ import {
   MessageComposer,
   Sheet,
 } from '@/components';
+import { MessageDetailsSheet } from '@/components/Messages/MessageDetailsSheet';
 import {
   CHAT_PAGE_STEP,
   type ChatThreadMessageItem,
@@ -55,123 +54,9 @@ import { formatFullDate } from '@/utils/date';
 import { useAndroidKeyboardHeight } from '@/utils/keyboard';
 import { navigateBackSafe } from '@/utils/navigation';
 
-const TIME_META_TEXT_STYLE = { fontSize: 10 } as const;
-const THREAD_FOOTER_TEXT_STYLE = { fontSize: 11 } as const;
-const MAX_MESSAGES = 400;
+import { ChatMessageBubble } from '@/components/Messages/ChatMessage';
+import { MAX_MESSAGES, THREAD_FOOTER_TEXT_STYLE } from '@/shared/constants/message.constant';
 
-interface ChatMessageBubbleProps {
-  item: ChatThreadMessageItem;
-  isCopied: boolean;
-  selectMode: boolean;
-  isSelected: boolean;
-  showDeliveryStatus: boolean;
-  primaryColor: string;
-  positiveColor: string;
-  onPrimaryColor: string;
-  onCopyOtp: (id: number, code: string) => void;
-  onToggleSelect: (id: number) => void;
-  onLongPressMessage: (item: ChatThreadMessageItem) => void;
-}
-
-const ChatMessageBubble = memo(function ChatMessageBubble({
-  item,
-  isCopied,
-  selectMode,
-  isSelected,
-  showDeliveryStatus,
-  primaryColor,
-  positiveColor,
-  onPrimaryColor,
-  onCopyOtp,
-  onToggleSelect,
-  onLongPressMessage,
-}: ChatMessageBubbleProps) {
-  const isOutbound = item.direction === 'outbound';
-  const isFailed = item.deliveryStatus === 'failed';
-  const isSending = item.deliveryStatus === 'sending';
-  const isDelivered = item.deliveryStatus === 'delivered';
-
-  return (
-    <Pressable
-      onPress={selectMode ? () => onToggleSelect(item.id) : undefined}
-      onLongPress={() => onLongPressMessage(item)}
-      delayLongPress={250}
-      className={`mb-2.5 flex-row items-center px-4 ${
-        isSelected ? 'bg-accentMuted/35 py-1' : ''
-      }`}>
-      {selectMode ? (
-        <View
-          className={`mr-2.5 h-5 w-5 items-center justify-center rounded-full border ${
-            isSelected ? 'border-accent bg-accent' : 'border-borderStrong bg-surface'
-          }`}>
-          {isSelected ? <Check size={12} color={onPrimaryColor} strokeWidth={2.5} /> : null}
-        </View>
-      ) : null}
-
-      <View className={`flex-1 ${isOutbound ? 'items-end' : 'items-start'}`}>
-        <View
-          className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 ${
-            isOutbound
-              ? isFailed
-                ? 'border border-negative bg-negativeMuted'
-                : 'bg-accent'
-              : 'border border-border bg-surface'
-          }`}>
-          {item.mediaUri ? (
-            <Image
-              source={{ uri: item.mediaUri }}
-              resizeMode="cover"
-              className="mb-2 h-44 w-56 rounded-xl bg-elevated"
-            />
-          ) : null}
-
-          {item.body ? (
-            <AppText
-              variant="body"
-              colorRole={
-                isOutbound ? (isFailed ? 'negative' : 'onPrimary') : 'primary'
-              }
-              className="leading-[20px]">
-              {item.body}
-            </AppText>
-          ) : null}
-
-          {!isOutbound && item.otpCode ? (
-            <Pressable
-              onPress={() => (selectMode ? onToggleSelect(item.id) : onCopyOtp(item.id, item.otpCode!))}
-              className="mt-2 flex-row items-center gap-1.5 self-start rounded-xl border border-border bg-elevated px-2.5 py-1.5 active:opacity-75">
-              {isCopied ? (
-                <Check size={13} color={positiveColor} />
-              ) : (
-                <Copy size={13} color={primaryColor} />
-              )}
-              <AppText variant="caption" weight="600" colorRole="accent" tabular>
-                {isCopied ? `Copied ${item.otpCode}` : `Copy OTP ${item.otpCode}`}
-              </AppText>
-            </Pressable>
-          ) : null}
-        </View>
-
-        <View className="mt-1 flex-row items-center gap-1.5 px-1">
-          {item.isStarred ? (
-            <Star size={10} color={primaryColor} fill={primaryColor} />
-          ) : null}
-          <AppText variant="caption" colorRole="muted" style={TIME_META_TEXT_STYLE}>
-            {item.timeLabel}
-          </AppText>
-          {isOutbound && (isSending || isFailed || showDeliveryStatus) ? (
-            <AppText
-              variant="caption"
-              colorRole={isFailed ? 'negative' : isDelivered ? 'positive' : 'muted'}
-              style={TIME_META_TEXT_STYLE}>
-              · {isSending ? 'Sending...' : isFailed ? 'Failed' : isDelivered ? 'Delivered' : 'Sent'}
-            </AppText>
-          ) : null}
-        </View>
-      </View>
-    </Pressable>
-  );
-});
 
 export default function ChatThreadScreen() {
   const { theme } = useTheme();
@@ -202,6 +87,7 @@ export default function ChatThreadScreen() {
   useEffect(() => {
     setPageSize(INITIAL_CHAT_PAGE_SIZE);
   }, [decodedAddress]);
+
   const { messages, hasMore, hasUnread, isLoading, isLoadingMore } = useLiveChatThread(
     decodedAddress,
     pageSize
@@ -246,7 +132,7 @@ export default function ChatThreadScreen() {
             bumpMessageVersion();
           }
         })
-        .catch(() => {})
+        .catch(() => { })
         .finally(() => {
           markingReadRef.current = false;
         });
@@ -260,7 +146,7 @@ export default function ChatThreadScreen() {
 
   const handleCopyOtp = useCallback(async (id: number, code: string) => {
     await Clipboard.setStringAsync(code);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
     setCopiedId(id);
     setTimeout(() => {
       setCopiedId((cur) => (cur === id ? null : cur));
@@ -296,7 +182,7 @@ export default function ChatThreadScreen() {
         Alert.alert(
           'Carrier MMS Unavailable',
           outcome.errorMessage ||
-            'Carrier MMSC could not send this attachment directly. Open system MMS / Share instead?',
+          'Carrier MMSC could not send this attachment directly. Open system MMS / Share instead?',
           [
             { text: 'Cancel', style: 'cancel' },
             {
@@ -306,7 +192,7 @@ export default function ChatThreadScreen() {
                   [decodedAddress],
                   combinedBody,
                   mediaSnapshot?.uri ?? null
-                ).catch(() => {});
+                ).catch(() => { });
               },
             },
           ]
@@ -325,7 +211,7 @@ export default function ChatThreadScreen() {
   }, []);
 
   const toggleSelectMessage = useCallback((id: number) => {
-    Haptics.selectionAsync().catch(() => {});
+    Haptics.selectionAsync().catch(() => { });
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) {
@@ -339,7 +225,7 @@ export default function ChatThreadScreen() {
 
   const handleLongPressMessage = useCallback(
     (item: ChatThreadMessageItem) => {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => { });
       if (selectMode) {
         toggleSelectMessage(item.id);
         return;
@@ -354,22 +240,23 @@ export default function ChatThreadScreen() {
       const trimmed = value.trim();
       if (!trimmed) return;
       await Clipboard.setStringAsync(trimmed);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
       showToast('Copied to clipboard');
     },
     [showToast]
   );
 
   const handleForwardText = useCallback((body: string) => {
-    Haptics.selectionAsync().catch(() => {});
+    Haptics.selectionAsync().catch(() => { });
     router.push({
       pathname: '/compose',
       params: { body },
     });
   }, []);
 
+
   const handleViewDetails = useCallback(async (item: ChatThreadMessageItem) => {
-    Haptics.selectionAsync().catch(() => {});
+    Haptics.selectionAsync().catch(() => { });
     const full = await getRawMessageDetails(item.id);
     if (full) {
       setDetailsRow(full);
@@ -398,7 +285,7 @@ export default function ChatThreadScreen() {
                       : 'Deleted from openSMS'
                   );
                 })
-                .catch(() => {});
+                .catch(() => { });
             },
           },
         ]
@@ -421,7 +308,7 @@ export default function ChatThreadScreen() {
 
   const handleBulkToggleFav = useCallback(async () => {
     if (selectedItems.length === 0) return;
-    Haptics.selectionAsync().catch(() => {});
+    Haptics.selectionAsync().catch(() => { });
     const nextStar = !allSelectedStarred;
     await setMessagesStarred(
       selectedItems.map((m) => m.id),
@@ -447,7 +334,7 @@ export default function ChatThreadScreen() {
   }, [selectedItems, exitSelectMode, handleForwardText]);
 
   const handleSelectAll = useCallback(() => {
-    Haptics.selectionAsync().catch(() => {});
+    Haptics.selectionAsync().catch(() => { });
     if (selectedIds.size >= messages.length && messages.length > 0) {
       setSelectedIds(new Set());
       return;
@@ -499,6 +386,7 @@ export default function ChatThreadScreen() {
 
   return (
     <SafeAreaView className="flex-1 bg-bg">
+
       {/* Clean Thread Header or Multi-Select Bar */}
       {selectMode ? (
         <View className="flex-row items-center justify-between border-b border-border px-4 py-2.5">
@@ -685,7 +573,7 @@ export default function ChatThreadScreen() {
               onPress={() => {
                 const target = actionMessage;
                 setActionMessage(null);
-                handleCopyText(target.body).catch(() => {});
+                handleCopyText(target.body).catch(() => { });
               }}
               className="flex-row items-center gap-3 rounded-2xl border border-border bg-elevated px-4 py-3.5 active:opacity-75">
               <Copy size={18} color={theme.colors.primary} />
@@ -711,7 +599,7 @@ export default function ChatThreadScreen() {
               onPress={() => {
                 const target = actionMessage;
                 setActionMessage(null);
-                handleViewDetails(target).catch(() => {});
+                handleViewDetails(target).catch(() => { });
               }}
               className="flex-row items-center gap-3 rounded-2xl border border-border bg-elevated px-4 py-3.5 active:opacity-75">
               <Info size={18} color={theme.colors.primary} />
@@ -724,7 +612,7 @@ export default function ChatThreadScreen() {
               onPress={async () => {
                 const target = actionMessage;
                 setActionMessage(null);
-                Haptics.selectionAsync().catch(() => {});
+                Haptics.selectionAsync().catch(() => { });
                 const nextStar = !target.isStarred;
                 await setMessagesStarred([target.id], nextStar);
                 bumpMessageVersion();
@@ -745,7 +633,7 @@ export default function ChatThreadScreen() {
               onPress={() => {
                 const target = actionMessage;
                 setActionMessage(null);
-                Haptics.selectionAsync().catch(() => {});
+                Haptics.selectionAsync().catch(() => { });
                 setSelectMode(true);
                 setSelectedIds(new Set([target.id]));
               }}
@@ -773,76 +661,8 @@ export default function ChatThreadScreen() {
       </Sheet>
 
       {/* Message Details Sheet */}
-      <Sheet
-        visible={Boolean(detailsRow)}
-        onClose={() => setDetailsRow(null)}
-        title="Message Details"
-        subtitle={detailsRow ? formatFullDate(detailsRow.receivedAt) : undefined}>
-        {detailsRow ? (
-          <View className="gap-3 pb-3">
-            <View className="rounded-2xl border border-border bg-elevated p-3.5 gap-2">
-              <View className="flex-row justify-between gap-4">
-                <AppText variant="caption" colorRole="muted">
-                  Type
-                </AppText>
-                <AppText variant="caption" weight="600">
-                  {detailsRow.direction === 'outbound' ? 'Sent' : 'Received'}{' '}
-                  {detailsRow.source.toUpperCase()}
-                </AppText>
-              </View>
-              <View className="flex-row justify-between gap-4">
-                <AppText variant="caption" colorRole="muted">
-                  {detailsRow.direction === 'outbound' ? 'To' : 'From'}
-                </AppText>
-                <AppText variant="caption" weight="600">
-                  {displayName} ({detailsRow.sender})
-                </AppText>
-              </View>
-              <View className="flex-row justify-between gap-4">
-                <AppText variant="caption" colorRole="muted">
-                  Status
-                </AppText>
-                <AppText variant="caption" weight="600">
-                  {detailsRow.deliveryStatus}
-                </AppText>
-              </View>
-              <View className="flex-row justify-between gap-4">
-                <AppText variant="caption" colorRole="muted">
-                  Category
-                </AppText>
-                <AppText variant="caption" weight="600">
-                  {detailsRow.bucket}
-                </AppText>
-              </View>
-              <View className="flex-row justify-between gap-4">
-                <AppText variant="caption" colorRole="muted">
-                  Favorite
-                </AppText>
-                <AppText variant="caption" weight="600">
-                  {detailsRow.isStarred ? 'Yes' : 'No'}
-                </AppText>
-              </View>
-              <View className="flex-row justify-between gap-4">
-                <AppText variant="caption" colorRole="muted">
-                  System SMS ID
-                </AppText>
-                <AppText variant="caption" weight="600" tabular>
-                  {detailsRow.systemSmsId ?? 'Local DB only'}
-                </AppText>
-              </View>
-            </View>
+      <MessageDetailsSheet detailsRow={detailsRow} displayName={displayName} setDetailsRow={setDetailsRow} />
 
-            <View className="rounded-2xl border border-border bg-surface p-3.5">
-              <AppText variant="caption" colorRole="muted" className="mb-1">
-                Message Content
-              </AppText>
-              <AppText variant="body" className="leading-[20px]">
-                {detailsRow.body}
-              </AppText>
-            </View>
-          </View>
-        ) : null}
-      </Sheet>
     </SafeAreaView>
   );
 }

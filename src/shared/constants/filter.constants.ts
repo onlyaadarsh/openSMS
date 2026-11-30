@@ -1,10 +1,19 @@
 // src/shared/constants/filter.constants.ts
-export type MessageFilterCategory = 'all' | 'personal' | 'finance' | 'otp' | 'promo';
+export enum MessageFilterCategory{
+  ALL = 'all',
+  PERSONAL = 'personal',
+  FINANCE = 'finance',
+  OTP = 'otp',
+  PROMO = 'promo',
+  FAV = 'fav',
+}
+// export type MessageFilterCategory = 'all' | 'personal' | 'finance' | 'otp' | 'promo';
+export const messageFilterCategoryValues = Object.values(MessageFilterCategory);
 
-export const BASE_FILTER_CHIPS: ReadonlyArray<{ id: MessageFilterCategory; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'personal', label: 'Personal' },
-  { id: 'finance', label: 'Finance' },
-  { id: 'otp', label: 'OTPs' },
-  { id: 'promo', label: 'Promotions' },
+export const BASE_FILTER_CHIPS: ReadonlyArray<{ id: typeof MessageFilterCategory[keyof typeof MessageFilterCategory]; label: string }> = [
+  { id: MessageFilterCategory.ALL, label: 'All' },
+  { id: MessageFilterCategory.PERSONAL, label: 'Personal' },
+  { id: MessageFilterCategory.FINANCE, label: 'Finance' },
+  { id: MessageFilterCategory.OTP, label: 'OTPs' },
+  { id: MessageFilterCategory.PROMO, label: 'Promotions' },
 ];

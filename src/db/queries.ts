@@ -4,8 +4,6 @@ import {
   classifySelfTransferHeuristic,
   computeEnrichmentPatch,
   DEDUP_WINDOW_MS,
-  DEFAULT_CATEGORIES,
-  DEFAULT_CATEGORY_KEYWORDS,
   findDuplicateTransaction,
   findPairedSelfTransfers,
   parseMessage,
@@ -14,6 +12,7 @@ import {
   resolveCategoryId,
   type SelfTransferStatus,
 } from '@/parser';
+
 import {
   daysAgoMs,
   endOfMonthMs,
@@ -31,6 +30,7 @@ import {
 import { computeMessageFingerprint } from '@/utils/hash';
 import { expandThreadAddressVariants, normalizeThreadAddress } from '@/utils/phone';
 
+import { DEFAULT_CATEGORIES, DEFAULT_CATEGORY_KEYWORDS } from '@/shared/constants';
 import { db } from './client';
 import {
   type AccountRow,
