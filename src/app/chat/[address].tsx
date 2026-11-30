@@ -64,6 +64,7 @@ interface ChatMessageBubbleProps {
   isCopied: boolean;
   selectMode: boolean;
   isSelected: boolean;
+  showDeliveryStatus: boolean;
   primaryColor: string;
   positiveColor: string;
   onPrimaryColor: string;
@@ -77,6 +78,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
   isCopied,
   selectMode,
   isSelected,
+  showDeliveryStatus,
   primaryColor,
   positiveColor,
   onPrimaryColor,
@@ -87,6 +89,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
   const isOutbound = item.direction === 'outbound';
   const isFailed = item.deliveryStatus === 'failed';
   const isSending = item.deliveryStatus === 'sending';
+  const isDelivered = item.deliveryStatus === 'delivered';
 
   return (
     <Pressable
@@ -156,12 +159,12 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
           <AppText variant="caption" colorRole="muted" style={TIME_META_TEXT_STYLE}>
             {item.timeLabel}
           </AppText>
-          {isOutbound ? (
+          {isOutbound && (isSending || isFailed || showDeliveryStatus) ? (
             <AppText
               variant="caption"
-              colorRole={isFailed ? 'negative' : 'muted'}
+              colorRole={isFailed ? 'negative' : isDelivered ? 'positive' : 'muted'}
               style={TIME_META_TEXT_STYLE}>
-              · {isSending ? 'Sending...' : isFailed ? 'Failed' : 'Sent'}
+              · {isSending ? 'Sending...' : isFailed ? 'Failed' : isDelivered ? 'Delivered' : 'Sent'}
             </AppText>
           ) : null}
         </View>
@@ -175,6 +178,7 @@ export default function ChatThreadScreen() {
   const bumpMessageVersion = useAppStore((s) => s.bumpMessageVersion);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
   const preferredSimSubscriptionId = useAppStore((s) => s.preferredSimSubscriptionId);
+  const showDeliveryStatus = useAppStore((s) => s.notificationPrefs?.deliveryStatus ?? true);
   const androidKeyboardHeight = useAndroidKeyboardHeight();
   const params = useLocalSearchParams<{
     address?: string;
@@ -470,6 +474,7 @@ export default function ChatThreadScreen() {
         isCopied={copiedId === item.id}
         selectMode={selectMode}
         isSelected={selectMode && selectedIds.has(item.id)}
+        showDeliveryStatus={showDeliveryStatus}
         primaryColor={theme.colors.primary}
         positiveColor={theme.colors.positive}
         onPrimaryColor={theme.colors.onPrimary}
@@ -482,6 +487,7 @@ export default function ChatThreadScreen() {
       copiedId,
       selectMode,
       selectedIds,
+      showDeliveryStatus,
       theme.colors.primary,
       theme.colors.positive,
       theme.colors.onPrimary,

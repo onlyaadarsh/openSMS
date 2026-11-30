@@ -8,6 +8,7 @@ import {
 } from '@/utils/exportFormat';
 import { computeMessageFingerprint } from '@/utils/hash';
 import {
+  expandThreadAddressVariants,
   getContactInitials,
   normalizeThreadAddress,
   toDialableAddress,
@@ -69,5 +70,9 @@ describe('Currency & Export Utilities', () => {
     expect(toDialableAddress('098765 43210')).toBe('+919876543210');
     expect(getContactInitials('Rohan Sharma')).toBe('RS');
     expect(getContactInitials('+919876543210')).toBe('10');
+    expect(expandThreadAddressVariants('+919876543210')).toEqual(
+      expect.arrayContaining(['+919876543210', '9876543210', '09876543210', '919876543210'])
+    );
+    expect(expandThreadAddressVariants('AX-HDFCBK')).toEqual(['AX-HDFCBK']);
   });
 });

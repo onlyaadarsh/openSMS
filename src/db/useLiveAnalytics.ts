@@ -3,7 +3,7 @@ import { addDatabaseChangeListener } from 'expo-sqlite';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { extractBill } from '@/parser';
+import { extractBill, type SelfTransferStatus } from '@/parser';
 import { useAppStore } from '@/store';
 import { normalizeThreadAddress } from '@/utils/phone';
 import {
@@ -59,6 +59,7 @@ export interface LiveDashboardData {
   dailyTrend: DailySpendPoint[];
   topCategories: CategoryBreakdownItem[];
   recentTransactions: TransactionDetailItem[];
+  suspectedSelfTransfers?: TransactionDetailItem[];
   accounts: AccountRow[];
   nextBill: NextBillPreview | null;
   folderCounts: {
@@ -91,6 +92,7 @@ function mapJoinedTransactionRow(r: {
   referenceId: string | null;
   timestamp: number;
   isExcluded: boolean;
+  selfTransferStatus?: SelfTransferStatus;
   notes: string | null;
   rawMessageId: number | null;
 }): TransactionDetailItem {
@@ -273,6 +275,12 @@ export function buildDashboardSummaryFromWindow(params: {
 }
 
 let cachedDashboardSummary: LiveDashboardData | null = null;
+let cachedDashboardMeta: {
+  version: number;
+  windowStartMs: number;
+  latestBillKey: string;
+} | null = null;
+let inFlightDashboardFetch: Promise<LiveDashboardData> | null = null;
 
 function computeDashboardWindowStartMs(): number {
   const now = Date.now();
@@ -281,75 +289,185 @@ function computeDashboardWindowStartMs(): number {
   return Math.min(prevRange.start, trendStart);
 }
 
-async function fetchDashboardSummarySnapshot(windowStartMs = computeDashboardWindowStartMs()): Promise<LiveDashboardData> {
-  const [metricRows, recentRows, allCats, allAccts, latestBillRows] = await Promise.all([
-    db
-      .select({
-        amount: transactions.amount,
-        type: transactions.type,
-        categoryId: transactions.categoryId,
-        timestamp: transactions.timestamp,
-        isExcluded: transactions.isExcluded,
-      })
-      .from(transactions)
-      .where(gte(transactions.timestamp, windowStartMs)),
-    db
-      .select({
-        id: transactions.id,
-        amount: transactions.amount,
-        currency: transactions.currency,
-        type: transactions.type,
-        merchant: transactions.merchant,
-        categoryId: transactions.categoryId,
-        categoryName: categories.name,
-        categoryIcon: categories.icon,
-        categoryColor: categories.color,
-        accountId: transactions.accountId,
-        bankName: accounts.bankName,
-        accountLast4: accounts.last4Digits,
-        paymentMethod: transactions.paymentMethod,
-        referenceId: transactions.referenceId,
-        timestamp: transactions.timestamp,
-        isExcluded: transactions.isExcluded,
-        notes: transactions.notes,
-        rawMessageId: transactions.rawMessageId,
-      })
-      .from(transactions)
-      .leftJoin(categories, eq(transactions.categoryId, categories.id))
-      .leftJoin(accounts, eq(transactions.accountId, accounts.id))
-      .orderBy(desc(transactions.timestamp))
-      .limit(5),
-    db.select().from(categories),
-    db.select().from(accounts).orderBy(desc(accounts.updatedAt)),
-    db
-      .select({
-        id: rawMessages.id,
-        source: rawMessages.source,
-        sender: rawMessages.sender,
-        body: rawMessages.body,
-        receivedAt: rawMessages.receivedAt,
-        billAmount: rawMessages.billAmount,
-        billDueDate: rawMessages.billDueDate,
-      })
-      .from(rawMessages)
-      .where(and(eq(rawMessages.bucket, 'bill'), eq(rawMessages.isArchived, false)))
-      .orderBy(desc(rawMessages.receivedAt))
-      .limit(1),
-  ]);
+function areDashboardSummariesEqual(a: LiveDashboardData | null, b: LiveDashboardData): boolean {
+  if (!a || a.isLoading !== b.isLoading) return false;
+  if (
+    a.monthSpend !== b.monthSpend ||
+    a.prevMonthSpend !== b.prevMonthSpend ||
+    a.monthIncome !== b.monthIncome ||
+    a.totalMonthlyBudget !== b.totalMonthlyBudget ||
+    a.transactionCount !== b.transactionCount ||
+    a.nextBill?.id !== b.nextBill?.id ||
+    a.nextBill?.amount !== b.nextBill?.amount ||
+    a.nextBill?.dueDate !== b.nextBill?.dueDate ||
+    a.topCategories.length !== b.topCategories.length ||
+    a.recentTransactions.length !== b.recentTransactions.length ||
+    (a.suspectedSelfTransfers?.length ?? 0) !== (b.suspectedSelfTransfers?.length ?? 0) ||
+    a.accounts.length !== b.accounts.length
+  ) {
+    return false;
+  }
+  const aSusp = a.suspectedSelfTransfers ?? [];
+  const bSusp = b.suspectedSelfTransfers ?? [];
+  for (let i = 0; i < bSusp.length; i++) {
+    if (aSusp[i]?.id !== bSusp[i]?.id) {
+      return false;
+    }
+  }
+  for (let i = 0; i < b.recentTransactions.length; i++) {
+    if (
+      a.recentTransactions[i]?.id !== b.recentTransactions[i]?.id ||
+      a.recentTransactions[i]?.amount !== b.recentTransactions[i]?.amount ||
+      a.recentTransactions[i]?.categoryId !== b.recentTransactions[i]?.categoryId ||
+      a.recentTransactions[i]?.isExcluded !== b.recentTransactions[i]?.isExcluded
+    ) {
+      return false;
+    }
+  }
+  for (let i = 0; i < b.accounts.length; i++) {
+    if (
+      a.accounts[i]?.id !== b.accounts[i]?.id ||
+      a.accounts[i]?.currentBalance !== b.accounts[i]?.currentBalance
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
-  const next = buildDashboardSummaryFromWindow({
-    metricRows,
-    recentTransactions: recentRows.map(mapJoinedTransactionRow),
-    allCats,
-    allAccts,
-    latestBill: latestBillRows[0] ?? null,
-  });
-  cachedDashboardSummary = next;
-  return next;
+async function fetchDashboardSummarySnapshot(
+  windowStartMs = computeDashboardWindowStartMs(),
+  dataVersionSnapshot = useAppStore.getState().dataVersion
+): Promise<LiveDashboardData> {
+  if (inFlightDashboardFetch) {
+    return inFlightDashboardFetch;
+  }
+
+  inFlightDashboardFetch = (async () => {
+    const [metricRows, recentRows, suspectedRows, allCats, allAccts, latestBillRows] = await Promise.all([
+      db
+        .select({
+          amount: transactions.amount,
+          type: transactions.type,
+          categoryId: transactions.categoryId,
+          timestamp: transactions.timestamp,
+          isExcluded: transactions.isExcluded,
+        })
+        .from(transactions)
+        .where(gte(transactions.timestamp, windowStartMs)),
+      db
+        .select({
+          id: transactions.id,
+          amount: transactions.amount,
+          currency: transactions.currency,
+          type: transactions.type,
+          merchant: transactions.merchant,
+          categoryId: transactions.categoryId,
+          categoryName: categories.name,
+          categoryIcon: categories.icon,
+          categoryColor: categories.color,
+          accountId: transactions.accountId,
+          bankName: accounts.bankName,
+          accountLast4: accounts.last4Digits,
+          paymentMethod: transactions.paymentMethod,
+          referenceId: transactions.referenceId,
+          timestamp: transactions.timestamp,
+          isExcluded: transactions.isExcluded,
+          selfTransferStatus: transactions.selfTransferStatus,
+          notes: transactions.notes,
+          rawMessageId: transactions.rawMessageId,
+        })
+        .from(transactions)
+        .leftJoin(categories, eq(transactions.categoryId, categories.id))
+        .leftJoin(accounts, eq(transactions.accountId, accounts.id))
+        .orderBy(desc(transactions.timestamp))
+        .limit(5),
+      db
+        .select({
+          id: transactions.id,
+          amount: transactions.amount,
+          currency: transactions.currency,
+          type: transactions.type,
+          merchant: transactions.merchant,
+          categoryId: transactions.categoryId,
+          categoryName: categories.name,
+          categoryIcon: categories.icon,
+          categoryColor: categories.color,
+          accountId: transactions.accountId,
+          bankName: accounts.bankName,
+          accountLast4: accounts.last4Digits,
+          paymentMethod: transactions.paymentMethod,
+          referenceId: transactions.referenceId,
+          timestamp: transactions.timestamp,
+          isExcluded: transactions.isExcluded,
+          selfTransferStatus: transactions.selfTransferStatus,
+          notes: transactions.notes,
+          rawMessageId: transactions.rawMessageId,
+        })
+        .from(transactions)
+        .leftJoin(categories, eq(transactions.categoryId, categories.id))
+        .leftJoin(accounts, eq(transactions.accountId, accounts.id))
+        .where(eq(transactions.selfTransferStatus, 'suspected'))
+        .orderBy(desc(transactions.timestamp))
+        .limit(5),
+      db.select().from(categories),
+      db.select().from(accounts).orderBy(desc(accounts.updatedAt)),
+      db
+        .select({
+          id: rawMessages.id,
+          source: rawMessages.source,
+          sender: rawMessages.sender,
+          body: rawMessages.body,
+          receivedAt: rawMessages.receivedAt,
+          billAmount: rawMessages.billAmount,
+          billDueDate: rawMessages.billDueDate,
+        })
+        .from(rawMessages)
+        .where(and(eq(rawMessages.bucket, 'bill'), eq(rawMessages.isArchived, false)))
+        .orderBy(desc(rawMessages.receivedAt))
+        .limit(1),
+    ]);
+
+    const next = {
+      ...buildDashboardSummaryFromWindow({
+        metricRows,
+        recentTransactions: recentRows.map(mapJoinedTransactionRow),
+        allCats,
+        allAccts,
+        latestBill: latestBillRows[0] ?? null,
+      }),
+      suspectedSelfTransfers: suspectedRows.map(mapJoinedTransactionRow),
+    };
+
+    const bill = latestBillRows[0];
+    const latestBillKey = bill
+      ? `${bill.id}:${bill.billAmount ?? ''}:${bill.billDueDate ?? ''}`
+      : 'none';
+
+    const stabilized =
+      cachedDashboardSummary && areDashboardSummariesEqual(cachedDashboardSummary, next)
+        ? cachedDashboardSummary
+        : next;
+
+    cachedDashboardSummary = stabilized;
+    cachedDashboardMeta = {
+      version: dataVersionSnapshot,
+      windowStartMs,
+      latestBillKey,
+    };
+    return stabilized;
+  })();
+
+  try {
+    return await inFlightDashboardFetch;
+  } finally {
+    inFlightDashboardFetch = null;
+  }
 }
 
 export async function prefetchDashboardSummary(): Promise<void> {
-  await fetchDashboardSummarySnapshot().catch(() => {});
+  const version = useAppStore.getState().dataVersion;
+  await fetchDashboardSummarySnapshot(computeDashboardWindowStartMs(), version).catch(() => {});
 }
 
 const EMPTY_DASHBOARD_SUMMARY: LiveDashboardData = {
@@ -364,6 +482,7 @@ const EMPTY_DASHBOARD_SUMMARY: LiveDashboardData = {
   dailyTrend: [],
   topCategories: [],
   recentTransactions: [],
+  suspectedSelfTransfers: [],
   accounts: [],
   nextBill: null,
   folderCounts: { personal: 0, otp: 0, bill: 0, transaction: 0, promo: 0 },
@@ -372,7 +491,6 @@ const EMPTY_DASHBOARD_SUMMARY: LiveDashboardData = {
 
 export function useLiveDashboardData(): LiveDashboardData {
   const dataVersion = useAppStore((s) => s.dataVersion);
-
   const windowStartMs = useMemo(() => computeDashboardWindowStartMs(), [dataVersion]);
 
   const [summary, setSummary] = useState<LiveDashboardData>(
@@ -381,35 +499,76 @@ export function useLiveDashboardData(): LiveDashboardData {
 
   useEffect(() => {
     let cancelled = false;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
     const loadAll = () => {
-      fetchDashboardSummarySnapshot(windowStartMs)
+      fetchDashboardSummarySnapshot(windowStartMs, dataVersion)
         .then((next) => {
-          if (!cancelled) setSummary(next);
+          if (!cancelled) {
+            setSummary((prev) => (prev === next ? prev : next));
+          }
         })
         .catch(() => {
           if (!cancelled) {
-            setSummary((prev) => ({ ...prev, isLoading: false }));
+            setSummary((prev) => (prev.isLoading ? { ...prev, isLoading: false } : prev));
           }
         });
     };
 
-    loadAll();
+    const isCacheFresh =
+      cachedDashboardSummary &&
+      cachedDashboardMeta &&
+      cachedDashboardMeta.version === dataVersion &&
+      cachedDashboardMeta.windowStartMs === windowStartMs;
+
+    if (isCacheFresh && cachedDashboardSummary) {
+      setSummary((prev) => (prev === cachedDashboardSummary ? prev : cachedDashboardSummary!));
+    } else {
+      loadAll();
+    }
+
+    const scheduleReload = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        if (!cancelled) loadAll();
+      }, 120);
+    };
 
     const listener = addDatabaseChangeListener(({ tableName }) => {
-      if (
-        !cancelled &&
-        (tableName === 'transactions' ||
-          tableName === 'categories' ||
-          tableName === 'accounts' ||
-          tableName === 'raw_messages')
-      ) {
-        loadAll();
+      if (cancelled) return;
+      if (tableName === 'transactions' || tableName === 'categories' || tableName === 'accounts') {
+        cachedDashboardMeta = null;
+        scheduleReload();
+      } else if (tableName === 'raw_messages') {
+        // Ignore read/star/personal SMS mutations; only reload if top unarchived bill changed.
+        db.select({
+          id: rawMessages.id,
+          billAmount: rawMessages.billAmount,
+          billDueDate: rawMessages.billDueDate,
+        })
+          .from(rawMessages)
+          .where(and(eq(rawMessages.bucket, 'bill'), eq(rawMessages.isArchived, false)))
+          .orderBy(desc(rawMessages.receivedAt))
+          .limit(1)
+          .then((rows) => {
+            if (cancelled) return;
+            const top = rows[0];
+            const nextKey = top
+              ? `${top.id}:${top.billAmount ?? ''}:${top.billDueDate ?? ''}`
+              : 'none';
+            if (cachedDashboardMeta?.latestBillKey !== nextKey) {
+              cachedDashboardMeta = null;
+              scheduleReload();
+            }
+          })
+          .catch(() => {});
       }
     });
 
     return () => {
       cancelled = true;
+      if (debounceTimer) clearTimeout(debounceTimer);
       listener?.remove();
     };
   }, [dataVersion, windowStartMs]);
@@ -519,6 +678,7 @@ export function useLiveLedgerFeed(
             referenceId: transactions.referenceId,
             timestamp: transactions.timestamp,
             isExcluded: transactions.isExcluded,
+            selfTransferStatus: transactions.selfTransferStatus,
             notes: transactions.notes,
             rawMessageId: transactions.rawMessageId,
           })
@@ -609,6 +769,7 @@ export interface InsightDebitRow {
   referenceId?: string | null;
   notes?: string | null;
   rawMessageId?: number | null;
+  rawBody?: string | null;
 }
 
 export interface LedgerInsightsFilterOptions {
@@ -622,6 +783,7 @@ export interface LedgerInsightsFilterOptions {
 export interface RichInsightsResult {
   insights: InsightsSummary;
   merchantTransactions: Record<string, TransactionDetailItem[]>;
+  subscriptionTransactions: Record<string, TransactionDetailItem[]>;
   channelTransactions: Record<string, TransactionDetailItem[]>;
   ccRepaymentTransactions: TransactionDetailItem[];
 }
@@ -635,6 +797,12 @@ const SKIP_RECURRING_MERCHANTS = new Set([
 
 const CREDIT_CARD_BILL_PAYMENT_MERCHANT_RE =
   /\b(?:cred\s*club|dreamplug|credpay|credit\s*card|cc\s*bill)\b/i;
+
+const KNOWN_SUBSCRIPTION_MERCHANT_RE =
+  /\b(?:netflix|spotify|jiosaavn|youtube\s*(?:premium|music)?|prime\s*video|amazon\s*prime|jiohotstar|hotstar|sony\s*liv|sonyliv|zee5|audible|kindle|apple\.com\/bill|apple\s+services|apple\s+media|itunes|icloud\+?|google\s*one|google\s*play|play\s*store|google\s*cloud|aws|spaceship|chatgpt|openai|claude|anthropic|cursor|perplexity|midjourney|github|notion|figma|canva|adobe|microsoft|dropbox|hostinger|godaddy|cloudflare|vercel|digitalocean|hetzner|discord|linkedin|swiggy\s*one|zomato\s*gold|cult\.?fit|speakx|naukri)\b/i;
+
+const MANDATE_OR_SUB_SMS_RE =
+  /\b(?:subscription|auto[\s-]?pay|e[\s-]?mandate|upi[\s-]?mandate|standing\s+instruction|si\s+debit|auto[\s-]?renew(?:al|ed)?|membership\s+(?:fee|plan|renew(?:ed|al)?)|recurring\s+(?:payment|charge|mandate)|nach\s+debit|monthly\s+plan|annual\s+plan|yearly\s+plan)\b/i;
 
 function toDetailItemFromInsightRow(row: InsightDebitRow, fallbackIndex: number): TransactionDetailItem {
   return {
@@ -679,14 +847,14 @@ function getClampedDayDiff(tsA: number, tsB: number): number {
 }
 
 /**
- * Requires a true monthly cycle across >= 2 consecutive calendar months
- * (24-36 day interval, +-4 day-of-month alignment, consistent amount).
- * Same-month repeats or irregular multi-month gaps are NOT treated as recurring.
+ * Standard cadence analyzer supporting Weekly (5-9d), Monthly (24-36d across consecutive
+ * months with +-5 day alignment), Quarterly (78-102d), and Yearly (345-382d) cycles.
  */
-function detectMonthlyRecurringSeries(
+function detectSubscriptionCadence(
   entries: Array<{ amount: number; timestamp: number }>
 ): {
   estimatedAmount: number;
+  cadenceLabel: 'Weekly' | 'Monthly' | 'Quarterly' | 'Yearly';
   occurrences: number;
   lastPaidAt: number;
   timestamps: number[];
@@ -694,7 +862,8 @@ function detectMonthlyRecurringSeries(
   if (entries.length < 2) return null;
   const sorted = [...entries].sort((a, b) => a.timestamp - b.timestamp);
 
-  let bestChain: Array<{ amount: number; timestamp: number }> = [];
+  // 1. Check strict monthly chain across consecutive calendar months
+  let bestMonthly: Array<{ amount: number; timestamp: number }> = [];
   for (let startIdx = sorted.length - 1; startIdx >= 1; startIdx--) {
     const chain = [sorted[startIdx]];
     let cursor = sorted[startIdx];
@@ -708,31 +877,59 @@ function detectMonthlyRecurringSeries(
 
       const deltaDays = (cursor.timestamp - cand.timestamp) / 86_400_000;
       const dayDiff = getClampedDayDiff(cand.timestamp, cursor.timestamp);
-      const tolerance = Math.max(20, Math.min(cursor.amount, cand.amount) * 0.12);
+      const tolerance = Math.max(25, Math.min(cursor.amount, cand.amount) * 0.15);
       const amountConsistent = Math.abs(cursor.amount - cand.amount) <= tolerance;
 
-      if (deltaDays >= 24 && deltaDays <= 36 && dayDiff <= 4 && amountConsistent) {
+      if (deltaDays >= 24 && deltaDays <= 36 && dayDiff <= 5 && amountConsistent) {
         chain.push(cand);
         cursor = cand;
         targetMonth = candMonth - 1;
       }
     }
 
-    if (chain.length > bestChain.length) {
-      bestChain = chain;
+    if (chain.length > bestMonthly.length) {
+      bestMonthly = chain;
     }
-    if (bestChain.length >= 3) break;
+    if (bestMonthly.length >= 3) break;
   }
 
-  if (bestChain.length < 2) return null;
+  if (bestMonthly.length >= 2) {
+    const avg = bestMonthly.reduce((sum, item) => sum + item.amount, 0) / bestMonthly.length;
+    return {
+      estimatedAmount: Math.round(avg * 100) / 100,
+      cadenceLabel: 'Monthly',
+      occurrences: bestMonthly.length,
+      lastPaidAt: bestMonthly[0].timestamp,
+      timestamps: bestMonthly.map((c) => c.timestamp),
+    };
+  }
 
-  const avg = bestChain.reduce((sum, item) => sum + item.amount, 0) / bestChain.length;
-  return {
-    estimatedAmount: Math.round(avg * 100) / 100,
-    occurrences: bestChain.length,
-    lastPaidAt: bestChain[0].timestamp,
-    timestamps: bestChain.map((c) => c.timestamp),
-  };
+  // 2. Check Weekly, Quarterly, and Yearly consistent-interval pairs from newest backward
+  const latest = sorted[sorted.length - 1];
+  for (let j = sorted.length - 2; j >= 0; j--) {
+    const prev = sorted[j];
+    const deltaDays = (latest.timestamp - prev.timestamp) / 86_400_000;
+    const tolerance = Math.max(25, Math.min(latest.amount, prev.amount) * 0.15);
+    if (Math.abs(latest.amount - prev.amount) > tolerance) continue;
+
+    let cadenceLabel: 'Weekly' | 'Quarterly' | 'Yearly' | null = null;
+    if (deltaDays >= 5.5 && deltaDays <= 9) cadenceLabel = 'Weekly';
+    else if (deltaDays >= 78 && deltaDays <= 102) cadenceLabel = 'Quarterly';
+    else if (deltaDays >= 345 && deltaDays <= 382) cadenceLabel = 'Yearly';
+
+    if (cadenceLabel) {
+      const avg = (latest.amount + prev.amount) / 2;
+      return {
+        estimatedAmount: Math.round(avg * 100) / 100,
+        cadenceLabel,
+        occurrences: 2,
+        lastPaidAt: latest.timestamp,
+        timestamps: [latest.timestamp, prev.timestamp],
+      };
+    }
+  }
+
+  return null;
 }
 
 function resolveSpendChannel(txn: InsightDebitRow): {
@@ -877,51 +1074,104 @@ export function buildRichLedgerInsights(
     .map((r, i) => toDetailItemFromInsightRow(r, -(i + 1)))
     .sort((a, b) => b.timestamp - a.timestamp);
 
-  // 1. Recurring detection ALWAYS inspects multi-month debit history so consecutive monthly cycles are verifiable
+  // 1. Standard Subscription Analysis: prioritizes explicit Subscriptions category,
+  //    OTT/SaaS/Cloud/AI/Membership merchants, and AutoPay / E-Mandate SMS alerts,
+  //    enriched with cadence analysis (Monthly / Weekly / Quarterly / Yearly) across multi-month history.
   const historyMerchantMap = new Map<
     string,
     {
       displayName: string;
       categoryName: string;
       categoryColor: string;
+      hasExplicitSubCategory: boolean;
+      hasKnownSubBrand: boolean;
+      hasMandateSms: boolean;
       entries: Array<{ amount: number; timestamp: number }>;
+      detailItems: TransactionDetailItem[];
     }
   >();
 
-  for (const txn of allDebits) {
+  allDebits.forEach((txn, idx) => {
     const key = txn.merchant.trim().toLowerCase();
-    if (!key || SKIP_RECURRING_MERCHANTS.has(key)) continue;
+    if (!key || SKIP_RECURRING_MERCHANTS.has(key)) return;
+    if (CREDIT_CARD_BILL_PAYMENT_MERCHANT_RE.test(key)) return;
     const catName = txn.categoryName ?? 'Other';
-    if (catName.toLowerCase() === 'transfer') continue;
+    const catLower = catName.toLowerCase();
+    if (catLower === 'transfer' || catLower === 'salary') return;
 
+    const isSubCat = catLower === 'subscriptions';
+    const isKnownSub = KNOWN_SUBSCRIPTION_MERCHANT_RE.test(txn.merchant);
+    const isMandate = Boolean(
+      txn.rawBody && MANDATE_OR_SUB_SMS_RE.test(`${txn.merchant} ${txn.rawBody}`)
+    );
+
+    const detailItem = toDetailItemFromInsightRow(txn, -(idx + 10_000));
     const existing = historyMerchantMap.get(key) ?? {
       displayName: txn.merchant,
       categoryName: catName,
-      categoryColor: txn.categoryColor ?? '#71717A',
+      categoryColor: txn.categoryColor ?? '#EC4899',
+      hasExplicitSubCategory: false,
+      hasKnownSubBrand: false,
+      hasMandateSms: false,
       entries: [],
+      detailItems: [],
     };
+    if (isSubCat) {
+      existing.hasExplicitSubCategory = true;
+      existing.categoryName = catName;
+      existing.categoryColor = txn.categoryColor ?? existing.categoryColor;
+    }
+    if (isKnownSub) existing.hasKnownSubBrand = true;
+    if (isMandate) existing.hasMandateSms = true;
     existing.entries.push({ amount: txn.amount, timestamp: txn.timestamp });
+    existing.detailItems.push(detailItem);
     historyMerchantMap.set(key, existing);
-  }
+  });
 
   const recurringSubscriptions: RecurringSubscriptionItem[] = [];
-  for (const m of historyMerchantMap.values()) {
-    const detected = detectMonthlyRecurringSeries(m.entries);
-    if (!detected) continue;
-    if (
-      hasRangeFilter &&
-      !detected.timestamps.some((ts) => ts >= activeStart && ts <= activeEnd)
-    ) {
-      continue;
-    }
+  const subscriptionTransactions: Record<string, TransactionDetailItem[]> = {};
+
+  for (const [key, m] of historyMerchantMap.entries()) {
+    const isGenuineSubscription =
+      m.hasExplicitSubCategory || m.hasKnownSubBrand || m.hasMandateSms;
+    if (!isGenuineSubscription) continue;
+
+    const sortedEntries = [...m.entries].sort((a, b) => b.timestamp - a.timestamp);
+    const detected = detectSubscriptionCadence(sortedEntries);
+    const inRange =
+      !hasRangeFilter ||
+      (detected
+        ? detected.timestamps.some((ts) => ts >= activeStart && ts <= activeEnd)
+        : sortedEntries.some((e) => e.timestamp >= activeStart && e.timestamp <= activeEnd));
+    if (!inRange) continue;
+
+    const latestEntry = sortedEntries[0];
+    const cadenceLabel = detected
+      ? detected.cadenceLabel
+      : m.hasMandateSms
+        ? 'AutoPay'
+        : m.hasKnownSubBrand
+          ? 'Monthly'
+          : 'Subscription';
+
+    const avgRecent =
+      detected?.estimatedAmount ??
+      Math.round(
+        (sortedEntries.reduce((sum, e) => sum + e.amount, 0) / sortedEntries.length) * 100
+      ) / 100;
+
+    subscriptionTransactions[key] = [...m.detailItems].sort(
+      (a, b) => b.timestamp - a.timestamp
+    );
+
     recurringSubscriptions.push({
       merchant: m.displayName,
-      estimatedAmount: detected.estimatedAmount,
-      cadenceLabel: 'Monthly',
-      occurrences: detected.occurrences,
-      categoryName: m.categoryName,
-      categoryColor: m.categoryColor,
-      lastPaidAt: detected.lastPaidAt,
+      estimatedAmount: avgRecent,
+      cadenceLabel,
+      occurrences: detected ? detected.occurrences : sortedEntries.length,
+      categoryName: m.hasExplicitSubCategory ? m.categoryName : 'Subscriptions',
+      categoryColor: m.hasExplicitSubCategory ? m.categoryColor : '#EC4899',
+      lastPaidAt: detected ? detected.lastPaidAt : latestEntry.timestamp,
     });
   }
   recurringSubscriptions.sort((a, b) => b.estimatedAmount - a.estimatedAmount);
@@ -1075,6 +1325,7 @@ export function buildRichLedgerInsights(
       creditCardRepaymentsCount: ccRepaymentCredits.length,
     },
     merchantTransactions,
+    subscriptionTransactions,
     channelTransactions,
     ccRepaymentTransactions,
   };
@@ -1096,6 +1347,7 @@ export function useLiveLedgerInsights(
 ): {
   insights: InsightsSummary;
   merchantTransactions: Record<string, TransactionDetailItem[]>;
+  subscriptionTransactions: Record<string, TransactionDetailItem[]>;
   channelTransactions: Record<string, TransactionDetailItem[]>;
   ccRepaymentTransactions: TransactionDetailItem[];
   isLoading: boolean;
@@ -1134,10 +1386,12 @@ export function useLiveLedgerInsights(
             referenceId: transactions.referenceId,
             notes: transactions.notes,
             rawMessageId: transactions.rawMessageId,
+            rawBody: rawMessages.body,
           })
           .from(transactions)
           .leftJoin(categories, eq(transactions.categoryId, categories.id))
           .leftJoin(accounts, eq(transactions.accountId, accounts.id))
+          .leftJoin(rawMessages, eq(transactions.rawMessageId, rawMessages.id))
           .orderBy(desc(transactions.timestamp)),
         db
           .select({
@@ -1185,6 +1439,7 @@ export function useLiveLedgerInsights(
           creditCardRepaymentsCount: 0,
         },
         merchantTransactions: {},
+        subscriptionTransactions: {},
         channelTransactions: {},
         ccRepaymentTransactions: [],
       };
@@ -1201,6 +1456,7 @@ export function useLiveLedgerInsights(
   return {
     insights: computed.insights,
     merchantTransactions: computed.merchantTransactions,
+    subscriptionTransactions: computed.subscriptionTransactions,
     channelTransactions: computed.channelTransactions,
     ccRepaymentTransactions: computed.ccRepaymentTransactions,
     isLoading,
@@ -1239,6 +1495,7 @@ export function useLiveCalendarMonthTransactions(
         referenceId: transactions.referenceId,
         timestamp: transactions.timestamp,
         isExcluded: transactions.isExcluded,
+        selfTransferStatus: transactions.selfTransferStatus,
         notes: transactions.notes,
         rawMessageId: transactions.rawMessageId,
       })
@@ -1580,7 +1837,7 @@ export function useLiveConversationThreads(
         systemSmsId: rawMessages.systemSmsId,
         fingerprint: rawMessages.fingerprint,
         messageCount: sql<number>`count(*)`,
-        unreadCount: sql<number>`sum(case when ${rawMessages.direction} = 'inbound' and ${rawMessages.isRead} = 0 then 1 else 0 end)`,
+        unreadCount: sql<number>`coalesce(sum(case when ${rawMessages.isRead} = 0 then 1 else 0 end), 0)`,
         bucketsCsv: sql<string>`group_concat(distinct ${rawMessages.bucket})`,
       };
 
@@ -1985,7 +2242,7 @@ export function useLiveChatThread(
   const isLoading = !isExactResolved && !isSameThreadResolved && !validInitialCache;
   const isLoadingMore = !isExactResolved && (isSameThreadResolved || Boolean(validInitialCache));
   const hasUnread = useMemo(
-    () => activeItems.some((m) => m.direction === 'inbound' && !m.isRead),
+    () => activeItems.some((m) => !m.isRead),
     [activeItems]
   );
 

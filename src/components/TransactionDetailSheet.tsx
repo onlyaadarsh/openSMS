@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { Check, ChevronDown, ChevronUp, EyeOff, MessageSquareText, Sparkles } from 'lucide-react-native';
+import { ArrowLeftRight, Check, ChevronDown, ChevronUp, EyeOff, MessageSquareText, Sparkles } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import { Pressable, Switch, TextInput, View } from 'react-native';
 
@@ -10,6 +10,7 @@ import {
   updateTransactionDetails,
 } from '@/db/queries';
 import type { CategoryRow } from '@/db/schema';
+import type { SelfTransferStatus } from '@/parser';
 import { useAppStore } from '@/store';
 import { useTheme } from '@/theme';
 import { formatCurrency } from '@/utils/currency';
@@ -35,6 +36,7 @@ export function TransactionDetailSheet({
   const [selectedCatId, setSelectedCatId] = useState<number | null>(null);
   const [notes, setNotes] = useState('');
   const [isExcluded, setIsExcluded] = useState(false);
+  const [selfTransferStatus, setSelfTransferStatus] = useState<SelfTransferStatus>('none');
   const [learnRule, setLearnRule] = useState(true);
   const [showRaw, setShowRaw] = useState(false);
   const [lazyRaw, setLazyRaw] = useState<{
@@ -55,6 +57,7 @@ export function TransactionDetailSheet({
       setSelectedCatId(transaction.categoryId);
       setNotes(transaction.notes ?? '');
       setIsExcluded(transaction.isExcluded);
+      setSelfTransferStatus(transaction.selfTransferStatus ?? 'none');
       setLearnRule(true);
       setShowRaw(false);
       setLazyRaw(null);
@@ -97,6 +100,7 @@ export function TransactionDetailSheet({
           categoryId: selectedCatId,
           notes: notes.trim() || null,
           isExcluded,
+          selfTransferStatus,
         },
         categoryChanged && learnRule && selectedCatId
           ? { merchant: transaction.merchant, categoryId: selectedCatId }
@@ -193,6 +197,69 @@ export function TransactionDetailSheet({
             />
           </View>
         ) : null}
+      </View>
+
+      <View className="mt-4">
+        <AppText variant="label" colorRole="secondary" className="mb-2">
+          SELF TRANSFER
+        </AppText>
+        <View className="flex-row gap-2">
+          <Pressable
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              setSelfTransferStatus('confirmed');
+              setIsExcluded(true);
+              const transferCat = categories.find((c) => c.name.toLowerCase() === 'transfer');
+              if (transferCat) setSelectedCatId(transferCat.id);
+            }}
+            className={`flex-1 flex-row items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 ${
+              selfTransferStatus === 'confirmed'
+                ? 'border-accent bg-accentMuted'
+                : 'border-border bg-elevated'
+            }`}>
+            <ArrowLeftRight
+              size={14}
+              color={
+                selfTransferStatus === 'confirmed'
+                  ? theme.colors.primary
+                  : theme.colors.textSecondary
+              }
+            />
+            <AppText
+              variant="caption"
+              weight="600"
+              colorRole={selfTransferStatus === 'confirmed' ? 'accent' : 'secondary'}>
+              Self Transfer
+            </AppText>
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              setSelfTransferStatus('not_self_transfer');
+              setIsExcluded(false);
+            }}
+            className={`flex-1 flex-row items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 ${
+              selfTransferStatus === 'not_self_transfer'
+                ? 'border-positive bg-positiveMuted'
+                : 'border-border bg-elevated'
+            }`}>
+            <Check
+              size={14}
+              color={
+                selfTransferStatus === 'not_self_transfer'
+                  ? theme.colors.positive
+                  : theme.colors.textSecondary
+              }
+            />
+            <AppText
+              variant="caption"
+              weight="600"
+              colorRole={selfTransferStatus === 'not_self_transfer' ? 'positive' : 'secondary'}>
+              Not Self Transfer
+            </AppText>
+          </Pressable>
+        </View>
       </View>
 
       <View className="mt-4">

@@ -86,6 +86,11 @@ export const transactions = sqliteTable(
     referenceId: text('reference_id'),
     timestamp: integer('timestamp').notNull(),
     isExcluded: integer('is_excluded', { mode: 'boolean' }).notNull().default(false),
+    selfTransferStatus: text('self_transfer_status', {
+      enum: ['none', 'suspected', 'confirmed', 'not_self_transfer'],
+    })
+      .notNull()
+      .default('none'),
     notes: text('notes'),
     rawMessageId: integer('raw_message_id').references(() => rawMessages.id, {
       onDelete: 'set null',
@@ -97,6 +102,7 @@ export const transactions = sqliteTable(
     index('transactions_category_idx').on(table.categoryId),
     index('transactions_account_idx').on(table.accountId),
     index('transactions_ref_idx').on(table.referenceId),
+    index('transactions_self_transfer_idx').on(table.selfTransferStatus),
   ]
 );
 

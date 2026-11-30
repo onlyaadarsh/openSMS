@@ -2,17 +2,18 @@ import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import {
   Check,
+  CheckSquare,
   Mail,
+  MailOpen,
   MessageSquare,
   Pin,
   PinOff,
   Search,
-  CheckSquare,
   Star,
   Trash2,
   X,
 } from 'lucide-react-native';
-import React, {
+import {
   memo,
   useCallback,
   useDeferredValue,
@@ -26,12 +27,11 @@ import {
   Alert,
   AppState,
   FlatList,
-  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
   TextInput,
-  View,
+  View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -40,14 +40,15 @@ import {
   type ConversationThreadItem,
   type FavoriteMessageItem,
   INITIAL_THREAD_PAGE_SIZE,
-  type MessageFilterCategory,
   markThreadsUnread,
+  type MessageFilterCategory,
   prefetchChatThread,
   setMessagesStarred,
   THREAD_PAGE_STEP,
   useLiveConversationThreads,
   useLiveFavoriteMessages,
 } from '@/db';
+
 import {
   type BridgePermissionState,
   deleteThreadsEverywhere,
@@ -58,6 +59,7 @@ import {
   runHistoricalBackfill,
   useContactDirectory,
 } from '@/services';
+
 import { useAppStore } from '@/store';
 import { useTheme } from '@/theme';
 import { formatFullDate, formatShortDate, formatTimeOnly, startOfDayMs } from '@/utils/date';
@@ -113,9 +115,8 @@ const FilterChipStrip = memo(function FilterChipStrip({
             <Pressable
               key={chip.id}
               onPress={() => onSelect(chip.id)}
-              className={`flex-row items-center gap-1.5 rounded-full border px-3.5 py-1.5 active:opacity-75 ${
-                active ? 'border-accent bg-accentMuted' : 'border-border bg-surface'
-              }`}>
+              className={`flex-row items-center gap-1.5 rounded-full border px-3.5 py-1.5 active:opacity-75 ${active ? 'border-accent bg-accentMuted' : 'border-border bg-surface'
+                }`}>
               {chip.id === 'fav' ? (
                 <Star
                   size={12}
@@ -178,22 +179,19 @@ const ThreadRowItem = memo(function ThreadRowItem({
       onPress={() => onPress(threadAddress, displayName)}
       onLongPress={() => onLongPress(threadAddress, displayName, isUnread, isPinned)}
       delayLongPress={260}
-      className={`flex-row items-center gap-3.5 border-b border-border px-4 py-3.5 active:opacity-75 ${
-        isSelected ? 'bg-accentMuted/40' : ''
-      }`}>
+      className={`flex-row items-center gap-3.5 border-b border-border px-4 py-3.5 active:opacity-75 ${isSelected ? 'bg-accentMuted/40' : ''
+        }`}>
       {selectMode ? (
         <View
-          className={`h-6 w-6 items-center justify-center rounded-full border ${
-            isSelected ? 'border-accent bg-accent' : 'border-borderStrong bg-surface'
-          }`}>
+          className={`h-6 w-6 items-center justify-center rounded-full border ${isSelected ? 'border-accent bg-accent' : 'border-borderStrong bg-surface'
+            }`}>
           {isSelected ? <Check size={14} color={onPrimaryColor} strokeWidth={2.5} /> : null}
         </View>
       ) : null}
 
       <View
-        className={`h-11 w-11 items-center justify-center rounded-full border ${
-          isUnread ? 'border-accent bg-accentMuted' : 'border-border bg-elevated'
-        }`}>
+        className={`h-11 w-11 items-center justify-center rounded-full border ${isUnread ? 'border-accent bg-accentMuted' : 'border-border bg-elevated'
+          }`}>
         <AppText
           variant="body"
           weight="700"
@@ -293,7 +291,10 @@ const ThreadFeed = memo(function ThreadFeed({
   onOpenThread,
   onLongPressThread,
 }: ThreadFeedProps) {
-  const keyExtractor = useCallback((item: ConversationThreadItem) => item.threadAddress, []);
+  const keyExtractor = useCallback(
+    (item: ConversationThreadItem) => `${item.threadAddress}:${item.unreadCount > 0 ? 1 : 0}`,
+    []
+  );
 
   const renderThread = useCallback(
     ({ item }: { item: ConversationThreadItem }) => {
@@ -365,6 +366,7 @@ const ThreadFeed = memo(function ThreadFeed({
     <FlatList
       key={appliedFilter}
       data={threads}
+      extraData={{ selectMode, selectedAddrs, threads }}
       keyExtractor={keyExtractor}
       renderItem={renderThread}
       onEndReached={onLoadMore}
@@ -373,7 +375,7 @@ const ThreadFeed = memo(function ThreadFeed({
       maxToRenderPerBatch={10}
       updateCellsBatchingPeriod={40}
       windowSize={7}
-      removeClippedSubviews={Platform.OS === 'android'}
+      removeClippedSubviews={false}
       keyboardShouldPersistTaps="handled"
       refreshControl={
         <RefreshControl
@@ -552,7 +554,7 @@ export default function MessagesScreen() {
 
   const handleSelectFilter = useCallback(
     (nextFilter: MessageFilterCategory) => {
-      Haptics.selectionAsync().catch(() => {});
+      Haptics.selectionAsync().catch(() => { });
       setSelectedFilter(nextFilter);
       if (nextFilter === appliedFilter) return;
       startFilterTransition(() => {
@@ -608,7 +610,7 @@ export default function MessagesScreen() {
   }, []);
 
   const toggleSelectThread = useCallback((threadAddress: string) => {
-    Haptics.selectionAsync().catch(() => {});
+    Haptics.selectionAsync().catch(() => { });
     setSelectedAddrs((prev) => {
       const next = new Set(prev);
       if (next.has(threadAddress)) {
@@ -626,7 +628,7 @@ export default function MessagesScreen() {
         toggleSelectThread(threadAddress);
         return;
       }
-      Haptics.selectionAsync().catch(() => {});
+      Haptics.selectionAsync().catch(() => { });
       prefetchChatThread(threadAddress);
       router.push({
         pathname: '/chat/[address]',
@@ -646,7 +648,7 @@ export default function MessagesScreen() {
       isUnread: boolean,
       isPinned: boolean
     ) => {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => { });
       if (selectMode) {
         toggleSelectThread(threadAddress);
         return;
@@ -674,7 +676,7 @@ export default function MessagesScreen() {
                   exitSelectMode();
                   bumpDataVersion();
                 })
-                .catch(() => {});
+                .catch(() => { });
             },
           },
         ]
@@ -683,14 +685,33 @@ export default function MessagesScreen() {
     [unpinThreads, exitSelectMode, bumpDataVersion]
   );
 
-  const handleBulkMarkUnread = useCallback(async () => {
+  const allSelectedUnread = useMemo(() => {
+    if (selectedAddrs.size === 0) return false;
+    const unreadMap = new Map<string, number>();
+    for (const t of threads) {
+      unreadMap.set(t.threadAddress, t.unreadCount);
+    }
+    for (const addr of selectedAddrs) {
+      if ((unreadMap.get(addr) ?? 0) <= 0) return false;
+    }
+    return true;
+  }, [selectedAddrs, threads]);
+
+  const handleBulkReadToggle = useCallback(async () => {
     const targets = Array.from(selectedAddrs);
     if (targets.length === 0) return;
-    Haptics.selectionAsync().catch(() => {});
-    await markThreadsUnread(targets);
+    Haptics.selectionAsync().catch(() => { });
     exitSelectMode();
-    bumpMessageVersion();
-  }, [selectedAddrs, exitSelectMode, bumpMessageVersion]);
+    try {
+      if (allSelectedUnread) {
+        await Promise.all(targets.map((addr) => markConversationRead(addr)));
+      } else {
+        await markThreadsUnread(targets);
+      }
+    } finally {
+      bumpMessageVersion();
+    }
+  }, [selectedAddrs, allSelectedUnread, exitSelectMode, bumpMessageVersion]);
 
   const allSelectedPinned = useMemo(() => {
     if (selectedAddrs.size === 0) return false;
@@ -704,13 +725,13 @@ export default function MessagesScreen() {
   const handleBulkPinToggle = useCallback(() => {
     const targets = Array.from(selectedAddrs);
     if (targets.length === 0) return;
-    Haptics.selectionAsync().catch(() => {});
+    Haptics.selectionAsync().catch(() => { });
     setThreadsPinned(targets, !allSelectedPinned);
     exitSelectMode();
   }, [selectedAddrs, allSelectedPinned, setThreadsPinned, exitSelectMode]);
 
   const handleSelectAllThreads = useCallback(() => {
-    Haptics.selectionAsync().catch(() => {});
+    Haptics.selectionAsync().catch(() => { });
     if (selectedAddrs.size >= threads.length && threads.length > 0) {
       setSelectedAddrs(new Set());
       return;
@@ -720,7 +741,7 @@ export default function MessagesScreen() {
 
   const handleUnfavMessage = useCallback(
     async (messageId: number) => {
-      Haptics.selectionAsync().catch(() => {});
+      Haptics.selectionAsync().catch(() => { });
       await setMessagesStarred([messageId], false);
       bumpMessageVersion();
     },
@@ -913,12 +934,16 @@ export default function MessagesScreen() {
       {selectMode ? (
         <View className="flex-row items-center justify-around border-t border-border bg-surface px-3 py-2.5">
           <Pressable
-            onPress={handleBulkMarkUnread}
+            onPress={handleBulkReadToggle}
             disabled={selectedAddrs.size === 0}
             className="items-center gap-1 px-4 py-1.5 active:opacity-75 disabled:opacity-40">
-            <Mail size={18} color={theme.colors.text} />
+            {allSelectedUnread ? (
+              <MailOpen size={18} color={theme.colors.text} />
+            ) : (
+              <Mail size={18} color={theme.colors.text} />
+            )}
             <AppText variant="caption" weight="600">
-              Unread
+              {allSelectedUnread ? 'Read' : 'Unread'}
             </AppText>
           </Pressable>
 
@@ -961,7 +986,7 @@ export default function MessagesScreen() {
               onPress={async () => {
                 const target = actionThread;
                 setActionThread(null);
-                Haptics.selectionAsync().catch(() => {});
+                Haptics.selectionAsync().catch(() => { });
                 if (target.isUnread) {
                   await markConversationRead(target.threadAddress);
                 } else {
@@ -980,7 +1005,7 @@ export default function MessagesScreen() {
               onPress={() => {
                 const target = actionThread;
                 setActionThread(null);
-                Haptics.selectionAsync().catch(() => {});
+                Haptics.selectionAsync().catch(() => { });
                 togglePinThread(target.threadAddress);
               }}
               className="flex-row items-center gap-3 rounded-2xl border border-border bg-elevated px-4 py-3.5 active:opacity-75">
@@ -998,7 +1023,7 @@ export default function MessagesScreen() {
               onPress={() => {
                 const target = actionThread;
                 setActionThread(null);
-                Haptics.selectionAsync().catch(() => {});
+                Haptics.selectionAsync().catch(() => { });
                 setSelectMode(true);
                 setSelectedAddrs(new Set([target.threadAddress]));
               }}

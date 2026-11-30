@@ -4,12 +4,11 @@ import { useMigrations } from 'drizzle-orm/expo-sqlite/migrator';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import migrations from '@drizzle/migrations';
 import { AppText } from '@/components';
 import {
   CURRENT_PARSER_MIGRATION_VERSION,
@@ -23,12 +22,15 @@ import {
   getNativePermissionState,
   startBackgroundProgressiveSync,
   startNativeIngestionListeners,
+  syncNativeNotificationPreferences,
   syncPendingNativeEvents,
 } from '@/services';
-import { useAppStore, useThemeStore } from '@/store';
+import { DEFAULT_NOTIFICATION_PREFERENCES, useAppStore, useThemeStore } from '@/store';
+import { useConfigStore } from '@/store/useConfigStore';
 import { AppThemeProvider, useTheme } from '@/theme';
+import migrations from '@drizzle/migrations';
 
-SplashScreen.preventAutoHideAsync().catch(() => {});
+SplashScreen.preventAutoHideAsync().catch(() => { });
 
 export const unstable_settings = {
   anchor: '(tabs)',
@@ -47,6 +49,11 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
     () => useAppStore.persist.hasHydrated() && useThemeStore.persist.hasHydrated()
   );
   const [dbReady, setDbReady] = useState(false);
+  const syncConfig = useConfigStore((s) => s.syncConfig);
+
+  useEffect(() => {
+    syncConfig();
+  }, [syncConfig]);
 
   useEffect(() => {
     const check = () => {
@@ -70,6 +77,10 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
       await ensureBaseSeeds();
       let didMigrate = false;
       const store = useAppStore.getState();
+      syncNativeNotificationPreferences({
+        ...DEFAULT_NOTIFICATION_PREFERENCES,
+        ...store.notificationPrefs,
+      });
       if (store.parserMigrationVersion < CURRENT_PARSER_MIGRATION_VERSION) {
         const mig = await runParserReclassificationMigration();
         store.setParserMigrationVersion(CURRENT_PARSER_MIGRATION_VERSION);
@@ -94,7 +105,7 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
     if (!dbReady) return;
 
     const warmTimer = setTimeout(() => {
-      prefetchDashboardSummary().catch(() => {});
+      prefetchDashboardSummary().catch(() => { });
     }, 250);
 
     syncPendingNativeEvents()
@@ -103,7 +114,7 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
           bumpDataVersion();
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
     let stopNative: (() => void) | null = startNativeIngestionListeners(() => {
       bumpDataVersion();
@@ -124,7 +135,7 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
               bumpDataVersion();
             }
           })
-          .catch(() => {});
+          .catch(() => { });
       } else if (state === 'background') {
         stopNative?.();
         stopNative = null;
@@ -154,10 +165,10 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
             onComplete: setInitialBackfillDone,
             onPhaseChange: setBackgroundSyncState,
             deepDays: 180,
-          }).catch(() => {});
+          }).catch(() => { });
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       cancelled = true;
     };
@@ -172,7 +183,7 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
 
   useEffect(() => {
     if (hydrated && (dbReady || error)) {
-      SplashScreen.hideAsync().catch(() => {});
+      SplashScreen.hideAsync().catch(() => { });
     }
   }, [hydrated, dbReady, error]);
 
@@ -213,8 +224,12 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
           />
           <Stack.Screen name="settings/theme" />
           <Stack.Screen name="settings/budgets" />
+          <Stack.Screen name="settings/notifications" />
           <Stack.Screen name="settings/permissions" />
           <Stack.Screen name="settings/privacy" />
+          <Stack.Screen name="settings/emergency-alerts" />
+          <Stack.Screen name="settings/privacy-policy" />
+          <Stack.Screen name="settings/user-agreement" />
         </Stack.Protected>
         <Stack.Protected guard={!hasCompletedOnboarding}>
           <Stack.Screen name="onboarding" />
@@ -238,7 +253,7 @@ function DatabaseBootstrap() {
       .catch((err) => {
         if (active) {
           setInitError(err instanceof Error ? err : new Error(String(err)));
-          SplashScreen.hideAsync().catch(() => {});
+          SplashScreen.hideAsync().catch(() => { });
         }
       });
     return () => {

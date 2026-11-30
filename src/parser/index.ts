@@ -6,6 +6,7 @@ export * from './banks';
 export * from './categorizer';
 export * from './classifier';
 export * from './deduplicator';
+export * from './selfTransfer';
 export * from './types';
 export * from './utils';
 

@@ -50,6 +50,7 @@ import {
   type InsightsSummary,
   LEDGER_PAGE_STEP,
   type MerchantSummary,
+  type RecurringSubscriptionItem,
   type SpendChannelBreakdownItem,
   type TransactionDetailItem,
   useLiveLedgerFeed,
@@ -85,6 +86,7 @@ function resolveDateRange(preset: DateRangePreset): { start: number | null; end:
 
 type InsightsDrawerSource =
   | { kind: 'merchant'; key: string; title: string }
+  | { kind: 'subscription'; key: string; title: string }
   | { kind: 'channel'; key: string; title: string }
   | { kind: 'cc_repayments'; title: string };
 
@@ -267,6 +269,7 @@ const LedgerInsightsView = memo(function LedgerInsightsView({
   primaryColor,
   mutedColor,
   onSelectMerchant,
+  onSelectSubscription,
   onSelectChannel,
   onSelectCcRepayments,
 }: {
@@ -276,12 +279,23 @@ const LedgerInsightsView = memo(function LedgerInsightsView({
   primaryColor: string;
   mutedColor: string;
   onSelectMerchant: (m: MerchantSummary) => void;
+  onSelectSubscription: (s: RecurringSubscriptionItem) => void;
   onSelectChannel: (ch: SpendChannelBreakdownItem) => void;
   onSelectCcRepayments: () => void;
 }) {
   const spendChannels = insights.spendChannels ?? [];
   const ccRepaidTotal = insights.creditCardRepaymentsTotal ?? 0;
   const ccRepaidCount = insights.creditCardRepaymentsCount ?? 0;
+  const monthlySubEstimate = useMemo(
+    () =>
+      insights.recurringSubscriptions.reduce((sum, s) => {
+        if (s.cadenceLabel === 'Yearly') return sum + s.estimatedAmount / 12;
+        if (s.cadenceLabel === 'Quarterly') return sum + s.estimatedAmount / 3;
+        if (s.cadenceLabel === 'Weekly') return sum + s.estimatedAmount * 4.33;
+        return sum + s.estimatedAmount;
+      }, 0),
+    [insights.recurringSubscriptions]
+  );
 
   if (
     isLoading &&
@@ -435,27 +449,39 @@ const LedgerInsightsView = memo(function LedgerInsightsView({
         )}
       </Card>
 
-      {/* Recurring & Subscriptions */}
+      {/* Subscriptions */}
       <Card padding="md">
-        <View className="flex-row items-center gap-2">
-          <Repeat size={16} color={primaryColor} />
-          <AppText variant="label" colorRole="secondary">
-            RECURRING & SUBSCRIPTIONS
-          </AppText>
+        <View className="flex-row items-center justify-between gap-2">
+          <View className="flex-row items-center gap-2">
+            <Repeat size={16} color={primaryColor} />
+            <AppText variant="label" colorRole="secondary">
+              SUBSCRIPTIONS
+            </AppText>
+          </View>
+          {insights.recurringSubscriptions.length > 0 ? (
+            <Badge
+              label={`~${formatCurrency(monthlySubEstimate, { decimals: 0 })}/mo`}
+              tone="accent"
+            />
+          ) : null}
         </View>
 
         {insights.recurringSubscriptions.length > 0 ? (
           <View className="mt-2.5">
             {insights.recurringSubscriptions.map((sub, idx) => (
-              <View
+              <Pressable
                 key={sub.merchant}
-                className={`flex-row items-center justify-between gap-3 py-3 ${
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  onSelectSubscription(sub);
+                }}
+                className={`flex-row items-center justify-between gap-3 py-3 active:opacity-75 ${
                   idx < insights.recurringSubscriptions.length - 1
                     ? 'border-b border-border'
                     : ''
                 }`}>
                 <View className="flex-1">
-                  <AppText variant="body" weight="600">
+                  <AppText variant="body" weight="600" numberOfLines={1}>
                     {sub.merchant}
                   </AppText>
                   <AppText variant="caption" colorRole="secondary">
@@ -463,18 +489,18 @@ const LedgerInsightsView = memo(function LedgerInsightsView({
                     {sub.occurrences > 1 ? 's' : ''} · Last {formatShortDate(sub.lastPaidAt)}
                   </AppText>
                 </View>
-                <View className="items-end gap-1">
+                <View className="flex-row items-center gap-1.5">
                   <AppText variant="body" weight="600" tabular>
                     {formatCurrency(sub.estimatedAmount, { decimals: 0 })}
                   </AppText>
-                  <Badge label={sub.categoryName} tone="neutral" />
+                  <ChevronRight size={15} color={mutedColor} />
                 </View>
-              </View>
+              </Pressable>
             ))}
           </View>
         ) : (
           <AppText variant="caption" colorRole="secondary" className="mt-2.5">
-            Recurring payments appear once deducted at the same time across consecutive months.
+            Detected OTT, SaaS, cloud, and AutoPay mandate subscriptions will appear here automatically.
           </AppText>
         )}
       </Card>
@@ -625,6 +651,7 @@ export default function LedgerScreen() {
   const {
     insights,
     merchantTransactions,
+    subscriptionTransactions,
     channelTransactions,
     ccRepaymentTransactions,
     isLoading: insightsLoading,
@@ -635,11 +662,20 @@ export default function LedgerScreen() {
     if (drawerSource.kind === 'merchant') {
       return merchantTransactions[drawerSource.key] ?? [];
     }
+    if (drawerSource.kind === 'subscription') {
+      return subscriptionTransactions[drawerSource.key] ?? [];
+    }
     if (drawerSource.kind === 'channel') {
       return channelTransactions[drawerSource.key] ?? [];
     }
     return ccRepaymentTransactions;
-  }, [drawerSource, merchantTransactions, channelTransactions, ccRepaymentTransactions]);
+  }, [
+    drawerSource,
+    merchantTransactions,
+    subscriptionTransactions,
+    channelTransactions,
+    ccRepaymentTransactions,
+  ]);
 
   const drawerSubtitle = useMemo(() => {
     if (!drawerSource) return undefined;
@@ -652,6 +688,14 @@ export default function LedgerScreen() {
       kind: 'merchant',
       key: m.merchant.trim().toLowerCase(),
       title: m.merchant,
+    });
+  }, []);
+
+  const handleOpenSubscriptionDrawer = useCallback((s: RecurringSubscriptionItem) => {
+    setDrawerSource({
+      kind: 'subscription',
+      key: s.merchant.trim().toLowerCase(),
+      title: s.merchant,
     });
   }, []);
 
@@ -920,6 +964,7 @@ export default function LedgerScreen() {
             primaryColor={theme.colors.primary}
             mutedColor={theme.colors.textMuted}
             onSelectMerchant={handleOpenMerchantDrawer}
+            onSelectSubscription={handleOpenSubscriptionDrawer}
             onSelectChannel={handleOpenChannelDrawer}
             onSelectCcRepayments={handleOpenCcRepaymentsDrawer}
           />

@@ -5,7 +5,9 @@ import type {
   AndroidIngestModuleEvents,
   DeleteSystemMessagesNativeInput,
   DeleteSystemSmsResult,
+  EmergencyAlertNativeRecord,
   NativeIncomingMessagePayload,
+  NotificationPreferencesNativeInput,
   SendMmsNativeResult,
   SendSmsNativeResult,
   SimCardsNativeResult,
@@ -48,6 +50,12 @@ export declare class AndroidIngestNativeModule extends NativeModule<AndroidInges
     addresses: string[],
     systemSmsIds: string[]
   ): Promise<DeleteSystemSmsResult>;
+  getEmergencyAlerts(): Promise<EmergencyAlertNativeRecord[]>;
+  deleteSystemEmergencyAlert(broadcastId: string): Promise<boolean>;
+  openEmergencyAlertsSettings(): boolean;
+  setNotificationPreferences(prefs: NotificationPreferencesNativeInput): void;
+  getNotificationPreferences(): NotificationPreferencesNativeInput;
+  playSendFeedbackSound(): void;
 }
 
 let cachedModule: AndroidIngestNativeModule | null | undefined;

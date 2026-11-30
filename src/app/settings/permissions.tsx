@@ -1,5 +1,4 @@
 import * as Haptics from 'expo-haptics';
-import { router } from 'expo-router';
 import {
   ArrowLeft,
   BellRing,
@@ -8,7 +7,7 @@ import {
   Smartphone,
   Users,
 } from 'lucide-react-native';
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AppState, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -73,25 +72,25 @@ export default function PermissionsSettingsScreen() {
   }, [refreshPerms]);
 
   const handleDefaultSms = async () => {
-    Haptics.selectionAsync().catch(() => {});
+    Haptics.selectionAsync().catch(() => { });
     const updated = await requestDefaultSmsRole();
     setPerms(updated);
   };
 
   const handleSmsPerms = async () => {
-    Haptics.selectionAsync().catch(() => {});
+    Haptics.selectionAsync().catch(() => { });
     const updated = await requestAndroidSmsPermissions(false);
     setPerms(updated);
   };
 
   const handleContactsPerms = async () => {
-    Haptics.selectionAsync().catch(() => {});
+    Haptics.selectionAsync().catch(() => { });
     const updated = await requestAndroidContactsPermission();
     setPerms(updated);
   };
 
   const handlePostNotifications = async () => {
-    Haptics.selectionAsync().catch(() => {});
+    Haptics.selectionAsync().catch(() => { });
     if (perms.notificationNeverAskAgain && !perms.postNotifications) {
       await openAndroidAppNotificationSettings();
       return;
@@ -107,7 +106,7 @@ export default function PermissionsSettingsScreen() {
   };
 
   const handleNotificationAccess = async () => {
-    Haptics.selectionAsync().catch(() => {});
+    Haptics.selectionAsync().catch(() => { });
     await openAndroidNotificationAccessSettings();
   };
 
@@ -132,7 +131,7 @@ export default function PermissionsSettingsScreen() {
       bumpDataVersion();
       setSyncProgress(100);
       setSyncDone(true);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
       setStatusNote(
         `Synced ${syncDays} days: ${res.inserted} new transactions, ${res.deduplicated} deduped, ${res.otp} OTPs, ${res.bill} bills.`
       );
@@ -332,12 +331,12 @@ export default function PermissionsSettingsScreen() {
         </Card>
 
         {/* Manual Sync Past SMS */}
-        <Card elevated padding="md" className="gap-3">
+        <Card elevated padding="md" className="gap-6">
           <View className="flex-row items-center justify-between">
             <View className="flex-row items-center gap-2">
               <History size={16} color={theme.colors.primary} />
               <AppText variant="body" weight="600">
-                Sync System SMS & MMS Inbox
+                Sync Messages
               </AppText>
             </View>
             <View className="flex-row gap-1.5">
@@ -345,11 +344,10 @@ export default function PermissionsSettingsScreen() {
                 <Pressable
                   key={d}
                   onPress={() => setSyncDays(d)}
-                  className={`rounded-lg border px-2.5 py-1 ${
-                    syncDays === d
-                      ? 'border-accent bg-accentMuted'
-                      : 'border-border bg-elevated'
-                  }`}>
+                  className={`rounded-lg border px-2.5 py-1 ${syncDays === d
+                    ? 'border-accent bg-accentMuted'
+                    : 'border-border bg-elevated'
+                    }`}>
                   <AppText
                     variant="caption"
                     weight="600"

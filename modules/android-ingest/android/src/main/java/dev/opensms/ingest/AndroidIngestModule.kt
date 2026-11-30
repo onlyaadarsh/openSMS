@@ -353,18 +353,12 @@ class AndroidIngestModule : Module() {
       val smsManager = IngestPendingQueue.getSmsManager(ctx, subscriptionId)
       val now = System.currentTimeMillis()
       val isDefault = IngestPendingQueue.isDefaultSmsApp(ctx)
+      val requestDelivery = SmsNotificationHelper.isDeliveryStatusEnabled(ctx)
       val insertedIds = ArrayList<String>()
 
-      for (address in cleanAddresses) {
-        val parts = smsManager.divideMessage(body)
-        if (parts.size > 1) {
-          smsManager.sendMultipartTextMessage(address, null, parts, null, null)
-        } else {
-          smsManager.sendTextMessage(address, null, body, null, null)
-        }
-
-        if (isDefault) {
-          val sysId = IngestPendingQueue.insertIntoSystemSmsProvider(
+      for ((idx, address) in cleanAddresses.withIndex()) {
+        val sysId = if (isDefault) {
+          IngestPendingQueue.insertIntoSystemSmsProvider(
             context = ctx,
             uri = Telephony.Sms.Sent.CONTENT_URI,
             address = address,
@@ -374,9 +368,53 @@ class AndroidIngestModule : Module() {
             read = true,
             subscriptionId = subscriptionId
           )
-          if (sysId != null) insertedIds.add(sysId)
+        } else {
+          null
+        }
+        if (sysId != null) insertedIds.add(sysId)
+
+        val deliveryPendingIntent = if (requestDelivery) {
+          val deliveryIntent = Intent(ctx, SmsDeliveryReceiver::class.java).apply {
+            action = SmsDeliveryReceiver.ACTION_SMS_DELIVERED
+            putExtra(SmsDeliveryReceiver.EXTRA_ADDRESS, address)
+            putExtra(SmsDeliveryReceiver.EXTRA_BODY, body)
+            putExtra(SmsDeliveryReceiver.EXTRA_SENT_AT, now)
+            if (sysId != null) putExtra(SmsDeliveryReceiver.EXTRA_SYSTEM_SMS_ID, sysId)
+          }
+          val mutabilityFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            PendingIntent.FLAG_MUTABLE
+          } else {
+            0
+          }
+          val reqCode = ((now + idx) % Int.MAX_VALUE).toInt()
+          PendingIntent.getBroadcast(
+            ctx,
+            reqCode,
+            deliveryIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or mutabilityFlag
+          )
+        } else {
+          null
+        }
+
+        val parts = smsManager.divideMessage(body)
+        if (parts.size > 1) {
+          val deliveryIntents = if (deliveryPendingIntent != null) {
+            ArrayList<PendingIntent?>(parts.size).apply {
+              for (partIdx in 0 until parts.size) {
+                add(if (partIdx == parts.lastIndex) deliveryPendingIntent else null)
+              }
+            }
+          } else {
+            null
+          }
+          smsManager.sendMultipartTextMessage(address, null, parts, null, deliveryIntents)
+        } else {
+          smsManager.sendTextMessage(address, null, body, null, deliveryPendingIntent)
         }
       }
+
+      SmsNotificationHelper.playSendFeedbackSound(ctx)
 
       mapOf(
         "status" to "sent",
@@ -405,6 +443,7 @@ class AndroidIngestModule : Module() {
           flags
         )
         smsManager.sendMultimediaMessage(ctx, pduUri, null, null, sentPendingIntent)
+        SmsNotificationHelper.playSendFeedbackSound(ctx)
 
         mapOf(
           "status" to "sent",
@@ -636,6 +675,153 @@ class AndroidIngestModule : Module() {
         "deletedCount" to deletedCount,
         "isDefaultSmsApp" to true
       )
+    }
+
+    AsyncFunction("getEmergencyAlerts") {
+      val ctx = context
+      val alerts = ArrayList<Map<String, Any?>>()
+      try {
+        ctx.contentResolver.query(
+          Uri.parse("content://cellbroadcasts"),
+          null,
+          null,
+          null,
+          "date DESC"
+        )?.use { cursor ->
+          val idIdx = cursor.getColumnIndex("_id")
+          val bodyIdx = cursor.getColumnIndex("body")
+          val dateIdx = cursor.getColumnIndex("date")
+          val severityIdx = cursor.getColumnIndex("cmas_severity")
+          val categoryIdx = cursor.getColumnIndex("service_category")
+
+          while (cursor.moveToNext() && alerts.size < 200) {
+            val rowId = if (idIdx >= 0) cursor.getLong(idIdx).toString() else continue
+            val body = if (bodyIdx >= 0) cursor.getString(bodyIdx).orEmpty().trim() else ""
+            if (body.isEmpty()) continue
+            val dateMs = if (dateIdx >= 0) cursor.getLong(dateIdx) else System.currentTimeMillis()
+            val cmasSeverity = if (severityIdx >= 0) cursor.getInt(severityIdx) else -1
+            val serviceCat = if (categoryIdx >= 0) cursor.getInt(categoryIdx) else -1
+
+            val severity = when {
+              cmasSeverity == 0 -> "extreme"
+              cmasSeverity == 1 -> "severe"
+              serviceCat in 4370..4399 && body.contains("test", ignoreCase = true) -> "test"
+              else -> "public"
+            }
+            val title = when (severity) {
+              "extreme" -> "Extreme Emergency Alert"
+              "severe" -> "Severe Emergency Alert"
+              "test" -> "Emergency Alert Test"
+              else -> "Government Emergency Alert"
+            }
+
+            alerts.add(
+              mapOf(
+                "id" to "cb:$rowId",
+                "title" to title,
+                "body" to body,
+                "receivedAt" to dateMs,
+                "severity" to severity,
+                "source" to "cell_broadcast"
+              )
+            )
+          }
+        }
+      } catch (_: Throwable) {
+        // content://cellbroadcasts requires privileged permission on newer Android builds
+      }
+      alerts
+    }
+
+    AsyncFunction("deleteSystemEmergencyAlert") { broadcastId: String ->
+      val ctx = context
+      val rawId = broadcastId.removePrefix("cb:").trim()
+      if (rawId.isEmpty()) return@AsyncFunction false
+      try {
+        val deleted = ctx.contentResolver.delete(
+          Uri.parse("content://cellbroadcasts"),
+          "_id = ?",
+          arrayOf(rawId)
+        )
+        deleted > 0
+      } catch (_: Throwable) {
+        false
+      }
+    }
+
+    Function("openEmergencyAlertsSettings") {
+      val ctx = context
+      val candidates = listOf(
+        Intent("android.settings.WIRELESS_EMERGENCY_ALERT_SETTINGS"),
+        Intent().setComponent(
+          ComponentName(
+            "com.google.android.cellbroadcastreceiver",
+            "com.android.cellbroadcastreceiver.CellBroadcastListActivity"
+          )
+        ),
+        Intent().setComponent(
+          ComponentName(
+            "com.android.cellbroadcastreceiver",
+            "com.android.cellbroadcastreceiver.CellBroadcastListActivity"
+          )
+        ),
+        Intent().setComponent(
+          ComponentName(
+            "com.google.android.cellbroadcastreceiver",
+            "com.android.cellbroadcastreceiver.CellBroadcastSettings"
+          )
+        ),
+        Intent().setComponent(
+          ComponentName(
+            "com.android.cellbroadcastreceiver",
+            "com.android.cellbroadcastreceiver.CellBroadcastSettings"
+          )
+        ),
+        Intent(Settings.ACTION_SETTINGS)
+      )
+
+      val currentActivity = appContext.currentActivity
+      for (candidate in candidates) {
+        try {
+          if (currentActivity != null) {
+            currentActivity.startActivity(candidate)
+          } else {
+            ctx.startActivity(candidate.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+          }
+          return@Function true
+        } catch (_: Throwable) {
+          // Try next intent candidate
+        }
+      }
+      false
+    }
+
+    Function("setNotificationPreferences") { prefs: Map<String, Any?> ->
+      val showOnLockScreen = (prefs["showOnLockScreen"] as? Boolean) ?: true
+      val deliveryStatus = (prefs["deliveryStatus"] as? Boolean) ?: true
+      val deliverySound = (prefs["deliverySound"] as? Boolean) ?: true
+      val groupNotifications = (prefs["groupNotifications"] as? Boolean) ?: true
+      SmsNotificationHelper.setPrefs(
+        context = context,
+        showOnLockScreen = showOnLockScreen,
+        deliveryStatus = deliveryStatus,
+        deliverySound = deliverySound,
+        groupNotifications = groupNotifications
+      )
+    }
+
+    Function("getNotificationPreferences") {
+      val current = SmsNotificationHelper.getPrefs(context)
+      mapOf(
+        "showOnLockScreen" to current.showOnLockScreen,
+        "deliveryStatus" to current.deliveryStatus,
+        "deliverySound" to current.deliverySound,
+        "groupNotifications" to current.groupNotifications
+      )
+    }
+
+    Function("playSendFeedbackSound") {
+      SmsNotificationHelper.playSendFeedbackSound(context)
     }
   }
 }

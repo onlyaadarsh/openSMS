@@ -30,6 +30,36 @@ export function normalizeThreadAddress(raw: string): string {
 }
 
 /**
+ * Returns all equivalent formatting variants for a phone/sender address so SQL queries
+ * reliably match both canonical (+91...) and legacy raw formats across SMS threads.
+ */
+export function expandThreadAddressVariants(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  if (/[a-zA-Z]/.test(trimmed)) {
+    return [trimmed];
+  }
+
+  const normalized = normalizeThreadAddress(trimmed);
+  const digits = trimmed.replace(/\D/g, '');
+  const variants = new Set<string>([trimmed, normalized]);
+
+  const last10 =
+    digits.length >= 10 && /^[6-9]/.test(digits.slice(-10)) ? digits.slice(-10) : '';
+  if (last10) {
+    variants.add(last10);
+    variants.add(`0${last10}`);
+    variants.add(`91${last10}`);
+    variants.add(`+91${last10}`);
+  } else if (digits) {
+    variants.add(digits);
+    variants.add(`+${digits}`);
+  }
+
+  return Array.from(variants).filter(Boolean);
+}
+
+/**
  * Formats a dialable phone number for SmsManager while preserving shortcodes.
  */
 export function toDialableAddress(raw: string): string {

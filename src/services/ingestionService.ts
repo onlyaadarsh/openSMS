@@ -1,17 +1,23 @@
 import { requireNativeModule } from 'expo';
-import { type Permission, PermissionsAndroid, Platform } from 'react-native';
+import { Linking, type Permission, PermissionsAndroid, Platform } from 'react-native';
 
 import {
   type BatchIngestSummary,
   deleteMessagesByIds,
   deleteThreadsByAddresses,
   ensureBaseSeeds,
+  getEmergencyAlertRawMessages,
   ingestMessage,
   insertOutboundMessage,
   markThreadMessagesRead,
   updateRawMessageDeliveryStatus,
 } from '@/db/queries';
 import type { RawInputMessage } from '@/parser';
+import {
+  classifyEmergencyAlertSeverity,
+  type EmergencyAlertSeverity,
+  extractEmergencyAlertTitle,
+} from '@/utils/emergencyAlerts';
 import { toDialableAddress } from '@/utils/phone';
 
 import type {
@@ -736,4 +742,156 @@ export function startNativeIngestionListeners(onIngested: () => void): () => voi
         // Keep listener resilient if an individual payload fails.
       });
   });
+}
+
+export interface EmergencyAlertItem {
+  key: string;
+  title: string;
+  body: string;
+  sender: string;
+  receivedAt: number;
+  severity: EmergencyAlertSeverity;
+  source: 'cell_broadcast' | 'sms';
+  rawMessageId?: number;
+  broadcastId?: string;
+}
+
+export async function loadEmergencyAlerts(
+  dismissedIds: string[] = []
+): Promise<EmergencyAlertItem[]> {
+  const dismissedSet = new Set(dismissedIds);
+  const mod = getAndroidIngestModule();
+
+  const [nativeRows, smsRows] = await Promise.all([
+    mod && typeof mod.getEmergencyAlerts === 'function'
+      ? mod.getEmergencyAlerts().catch(() => [])
+      : Promise.resolve([]),
+    getEmergencyAlertRawMessages().catch(() => []),
+  ]);
+
+  const combined: EmergencyAlertItem[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const row of nativeRows) {
+    if (!row?.id || !row?.body || dismissedSet.has(row.id)) continue;
+    const dedupSig = `${Math.floor(Number(row.receivedAt || 0) / 60_000)}:${row.body.trim().toLowerCase()}`;
+    if (seenKeys.has(dedupSig)) continue;
+    seenKeys.add(dedupSig);
+    combined.push({
+      key: row.id,
+      title: row.title || 'Government Emergency Alert',
+      body: row.body,
+      sender: 'Cell Broadcast',
+      receivedAt: Number(row.receivedAt || Date.now()),
+      severity: row.severity || classifyEmergencyAlertSeverity('Cell Broadcast', row.body),
+      source: 'cell_broadcast',
+      broadcastId: row.id,
+    });
+  }
+
+  for (const row of smsRows) {
+    const itemKey = `sms:${row.id}`;
+    if (dismissedSet.has(itemKey)) continue;
+    const dedupSig = `${Math.floor(row.receivedAt / 60_000)}:${row.body.trim().toLowerCase()}`;
+    if (seenKeys.has(dedupSig)) continue;
+    seenKeys.add(dedupSig);
+    combined.push({
+      key: itemKey,
+      title: extractEmergencyAlertTitle(row.sender, row.body),
+      body: row.body,
+      sender: row.sender,
+      receivedAt: row.receivedAt,
+      severity: classifyEmergencyAlertSeverity(row.sender, row.body),
+      source: 'sms',
+      rawMessageId: row.id,
+    });
+  }
+
+  return combined.sort((a, b) => b.receivedAt - a.receivedAt);
+}
+
+export async function deleteEmergencyAlerts(
+  alerts: EmergencyAlertItem[]
+): Promise<{ deletedCount: number; dismissedBroadcastIds: string[] }> {
+  if (alerts.length === 0) {
+    return { deletedCount: 0, dismissedBroadcastIds: [] };
+  }
+
+  const rawIds: number[] = [];
+  const broadcastIds: string[] = [];
+
+  for (const alert of alerts) {
+    if (typeof alert.rawMessageId === 'number') {
+      rawIds.push(alert.rawMessageId);
+    }
+    if (alert.broadcastId) {
+      broadcastIds.push(alert.broadcastId);
+    }
+  }
+
+  let deletedCount = 0;
+  if (rawIds.length > 0) {
+    const outcome = await deleteMessagesEverywhere(rawIds);
+    deletedCount += outcome.deletedLocalCount;
+  }
+
+  const mod = getAndroidIngestModule();
+  for (const broadcastId of broadcastIds) {
+    if (mod && typeof mod.deleteSystemEmergencyAlert === 'function') {
+      await mod.deleteSystemEmergencyAlert(broadcastId).catch(() => false);
+    }
+    deletedCount += 1;
+  }
+
+  return {
+    deletedCount,
+    dismissedBroadcastIds: broadcastIds,
+  };
+}
+
+export async function openSystemEmergencyAlertsSettings(): Promise<boolean> {
+  const mod = getAndroidIngestModule();
+  if (mod && typeof mod.openEmergencyAlertsSettings === 'function') {
+    try {
+      const opened = mod.openEmergencyAlertsSettings();
+      if (opened) return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  try {
+    await Linking.openSettings();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function syncNativeNotificationPreferences(prefs: {
+  showOnLockScreen: boolean;
+  deliveryStatus: boolean;
+  deliverySound: boolean;
+  groupNotifications: boolean;
+}): void {
+  const mod = getAndroidIngestModule();
+  if (!mod || typeof mod.setNotificationPreferences !== 'function') {
+    return;
+  }
+  try {
+    mod.setNotificationPreferences(prefs);
+  } catch {
+    // Keep JS preferences non-blocking on older native builds
+  }
+}
+
+export function previewSendFeedbackSound(): void {
+  const mod = getAndroidIngestModule();
+  if (!mod || typeof mod.playSendFeedbackSound !== 'function') {
+    return;
+  }
+  try {
+    mod.playSendFeedbackSound();
+  } catch {
+    // Safe no-op
+  }
 }

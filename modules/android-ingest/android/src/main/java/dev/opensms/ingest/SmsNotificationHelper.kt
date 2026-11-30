@@ -8,20 +8,102 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.provider.ContactsContract
+import android.view.SoundEffectConstants
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 
+internal data class NotificationPrefsState(
+  val showOnLockScreen: Boolean = true,
+  val deliveryStatus: Boolean = true,
+  val deliverySound: Boolean = true,
+  val groupNotifications: Boolean = true
+)
+
 /**
- * Posts and clears local Android status-bar notifications when openSMS acts as the Default SMS app.
+ * Posts and clears local Android status-bar notifications when openSMS acts as the Default SMS app,
+ * and persists user notification preferences (lock-screen privacy, grouping, delivery reports & sound).
  */
 internal object SmsNotificationHelper {
   private const val CHANNEL_ID = "opensms_incoming_sms"
   private const val CHANNEL_NAME = "Incoming Messages"
   private const val CHANNEL_DESC = "Alerts when new SMS or MMS messages arrive"
+
+  private const val GROUP_KEY = "dev.opensms.SMS_GROUP"
+  private const val SUMMARY_TAG = "opensms_group_summary"
+  private const val SUMMARY_ID = 49001
+
+  private const val PREFS_NAME = "opensms_notification_prefs"
+  private const val KEY_LOCK_SCREEN = "show_on_lock_screen"
+  private const val KEY_DELIVERY_STATUS = "delivery_status"
+  private const val KEY_DELIVERY_SOUND = "delivery_sound"
+  private const val KEY_GROUP_NOTIFS = "group_notifications"
+
+  fun getPrefs(context: Context): NotificationPrefsState {
+    val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return NotificationPrefsState(
+      showOnLockScreen = prefs.getBoolean(KEY_LOCK_SCREEN, true),
+      deliveryStatus = prefs.getBoolean(KEY_DELIVERY_STATUS, true),
+      deliverySound = prefs.getBoolean(KEY_DELIVERY_SOUND, true),
+      groupNotifications = prefs.getBoolean(KEY_GROUP_NOTIFS, true)
+    )
+  }
+
+  fun setPrefs(
+    context: Context,
+    showOnLockScreen: Boolean,
+    deliveryStatus: Boolean,
+    deliverySound: Boolean,
+    groupNotifications: Boolean
+  ) {
+    val appCtx = context.applicationContext
+    appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      .edit()
+      .putBoolean(KEY_LOCK_SCREEN, showOnLockScreen)
+      .putBoolean(KEY_DELIVERY_STATUS, deliveryStatus)
+      .putBoolean(KEY_DELIVERY_SOUND, deliverySound)
+      .putBoolean(KEY_GROUP_NOTIFS, groupNotifications)
+      .apply()
+
+    if (!groupNotifications) {
+      try {
+        NotificationManagerCompat.from(appCtx).cancel(SUMMARY_TAG, SUMMARY_ID)
+      } catch (_: Throwable) {
+        // Safe no-op
+      }
+    }
+  }
+
+  fun isDeliveryStatusEnabled(context: Context): Boolean = getPrefs(context).deliveryStatus
+
+  @Volatile
+  private var lastSendSoundAtMs: Long = 0L
+
+  fun isDeliverySoundEnabled(context: Context): Boolean = getPrefs(context).deliverySound
+
+  /**
+   * Plays Android's built-in system UI feedback sound when the user sends a message.
+   */
+  fun playSendFeedbackSound(context: Context) {
+    val appCtx = context.applicationContext
+    if (!isDeliverySoundEnabled(appCtx)) return
+    try {
+      val audioManager = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+      if (audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
+
+      val now = System.currentTimeMillis()
+      if (now - lastSendSoundAtMs < 350L) return
+      lastSendSoundAtMs = now
+
+      audioManager.playSoundEffect(SoundEffectConstants.CLICK, 0.9f)
+    } catch (_: Throwable) {
+      // Never block or throw on feedback audio
+    }
+  }
 
   fun hasPostNotificationsPermission(context: Context): Boolean {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -38,7 +120,7 @@ internal object SmsNotificationHelper {
     }
   }
 
-  private fun ensureChannel(context: Context) {
+  private fun ensureChannel(context: Context, prefs: NotificationPrefsState) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
     val existing = manager.getNotificationChannel(CHANNEL_ID)
@@ -52,6 +134,11 @@ internal object SmsNotificationHelper {
       description = CHANNEL_DESC
       enableLights(true)
       enableVibration(true)
+      lockscreenVisibility = if (prefs.showOnLockScreen) {
+        Notification.VISIBILITY_PUBLIC
+      } else {
+        Notification.VISIBILITY_PRIVATE
+      }
     }
     manager.createNotificationChannel(channel)
   }
@@ -101,6 +188,21 @@ internal object SmsNotificationHelper {
     }
   }
 
+  private fun buildRedactedLockScreenVersion(
+    appCtx: Context,
+    pendingIntent: PendingIntent
+  ): Notification {
+    return NotificationCompat.Builder(appCtx, CHANNEL_ID)
+      .setSmallIcon(R.drawable.ic_sms_notification)
+      .setContentTitle("openSMS")
+      .setContentText("New message received")
+      .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+      .setAutoCancel(true)
+      .setContentIntent(pendingIntent)
+      .build()
+  }
+
   fun showIncomingMessageNotification(
     context: Context,
     address: String,
@@ -110,8 +212,9 @@ internal object SmsNotificationHelper {
     if (!hasPostNotificationsPermission(context)) return
 
     try {
-      ensureChannel(context)
       val appCtx = context.applicationContext
+      val prefs = getPrefs(appCtx)
+      ensureChannel(appCtx, prefs)
       val key = threadKey(address)
       val notifId = key.hashCode()
       val tag = notificationTag(address)
@@ -152,7 +255,7 @@ internal object SmsNotificationHelper {
 
       val previewText = body.trim().ifEmpty { if (isMms) "New multimedia message" else "New message" }
 
-      val notification = NotificationCompat.Builder(appCtx, CHANNEL_ID)
+      val builder = NotificationCompat.Builder(appCtx, CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_sms_notification)
         .setContentTitle(displayName)
         .setContentText(previewText)
@@ -162,10 +265,30 @@ internal object SmsNotificationHelper {
         .setDefaults(Notification.DEFAULT_ALL)
         .setAutoCancel(true)
         .setContentIntent(pendingIntent)
-        .build()
 
+      if (prefs.showOnLockScreen) {
+        builder.setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+      } else {
+        builder
+          .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+          .setPublicVersion(buildRedactedLockScreenVersion(appCtx, pendingIntent))
+      }
+
+      if (prefs.groupNotifications) {
+        builder
+          .setGroup(GROUP_KEY)
+          .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+      }
+
+      val manager = NotificationManagerCompat.from(appCtx)
       @Suppress("MissingPermission")
-      NotificationManagerCompat.from(appCtx).notify(tag, notifId, notification)
+      manager.notify(tag, notifId, builder.build())
+
+      if (prefs.groupNotifications) {
+        postOrUpdateGroupSummary(appCtx, manager, prefs, displayName, previewText)
+      } else {
+        manager.cancel(SUMMARY_TAG, SUMMARY_ID)
+      }
     } catch (_: SecurityException) {
       // Missing POST_NOTIFICATIONS runtime grant on Android 13+; fail safely.
     } catch (_: Throwable) {
@@ -173,14 +296,89 @@ internal object SmsNotificationHelper {
     }
   }
 
+  private fun postOrUpdateGroupSummary(
+    appCtx: Context,
+    manager: NotificationManagerCompat,
+    prefs: NotificationPrefsState,
+    latestSender: String,
+    latestBody: String
+  ) {
+    try {
+      val launchIntent = appCtx.packageManager.getLaunchIntentForPackage(appCtx.packageName)
+        ?: Intent(Intent.ACTION_MAIN).apply { setPackage(appCtx.packageName) }
+      val summaryPendingIntent = PendingIntent.getActivity(
+        appCtx,
+        SUMMARY_ID,
+        launchIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      )
+
+      val activeChildren = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val sysManager = appCtx.getSystemService(NotificationManager::class.java)
+        sysManager?.activeNotifications?.count { sbn ->
+          sbn.id != SUMMARY_ID && sbn.notification.group == GROUP_KEY
+        } ?: 1
+      } else {
+        1
+      }
+
+      val summaryTitle = if (activeChildren > 1) {
+        "$activeChildren new messages"
+      } else {
+        "openSMS"
+      }
+      val summaryText = if (prefs.showOnLockScreen) {
+        "$latestSender: $latestBody"
+      } else {
+        "$activeChildren unread conversation${if (activeChildren == 1) "" else "s"}"
+      }
+
+      val summaryBuilder = NotificationCompat.Builder(appCtx, CHANNEL_ID)
+        .setSmallIcon(R.drawable.ic_sms_notification)
+        .setContentTitle(summaryTitle)
+        .setContentText(summaryText)
+        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+        .setGroup(GROUP_KEY)
+        .setGroupSummary(true)
+        .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+        .setOnlyAlertOnce(true)
+        .setAutoCancel(true)
+        .setContentIntent(summaryPendingIntent)
+
+      if (prefs.showOnLockScreen) {
+        summaryBuilder.setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+      } else {
+        summaryBuilder
+          .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+          .setPublicVersion(buildRedactedLockScreenVersion(appCtx, summaryPendingIntent))
+      }
+
+      @Suppress("MissingPermission")
+      manager.notify(SUMMARY_TAG, SUMMARY_ID, summaryBuilder.build())
+    } catch (_: Throwable) {
+      // Safe no-op
+    }
+  }
+
   fun cancelThreadNotification(context: Context, address: String) {
     try {
-      val manager = NotificationManagerCompat.from(context.applicationContext)
+      val appCtx = context.applicationContext
+      val manager = NotificationManagerCompat.from(appCtx)
       val key = threadKey(address)
       manager.cancel("sms:$key", key.hashCode())
       val rawKey = address.trim().lowercase()
       if (rawKey.isNotEmpty() && rawKey != key) {
         manager.cancel("sms:$rawKey", rawKey.hashCode())
+      }
+
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val sysManager = appCtx.getSystemService(NotificationManager::class.java)
+        val remainingChildren = sysManager?.activeNotifications?.count { sbn ->
+          sbn.id != SUMMARY_ID && sbn.notification.group == GROUP_KEY
+        } ?: 0
+        if (remainingChildren == 0) {
+          manager.cancel(SUMMARY_TAG, SUMMARY_ID)
+        }
       }
     } catch (_: Throwable) {
       // Safe no-op

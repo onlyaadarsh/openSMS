@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import {
   classifyMessage,
+  classifySelfTransferHeuristic,
   computeEnrichmentPatch,
   DEFAULT_CATEGORIES,
   findDuplicateTransaction,
+  findPairedSelfTransfers,
   parseMessage,
   resolveCategoryId,
 } from '@/parser';
@@ -685,5 +687,91 @@ describe('Deduplication & Categorization Engine', () => {
       receivedAt: NOW,
     });
     expect(failedRepay.transaction).toBeUndefined();
+  });
+
+  it('detects confirmed self-transfers, flags ambiguous transfers as suspected, and respects not_self_transfer', () => {
+    expect(
+      classifySelfTransferHeuristic({
+        merchant: 'Self Transfer',
+        body: 'Rs.5000 debited for self transfer to own account',
+        type: 'debit',
+        categoryName: 'Transfer',
+      })
+    ).toBe('confirmed');
+
+    expect(
+      classifySelfTransferHeuristic({
+        merchant: 'Rohan',
+        body: 'Rs.2500 transferred to Acct XX4312',
+        type: 'debit',
+        categoryName: 'Transfer',
+      })
+    ).toBe('suspected');
+
+    expect(
+      classifySelfTransferHeuristic({
+        merchant: 'Swiggy',
+        body: 'Paid Rs.420 to Swiggy via UPI',
+        type: 'debit',
+        categoryName: 'Food',
+      })
+    ).toBe('none');
+
+    const { confirmedIds, suspectedIds } = findPairedSelfTransfers([
+      {
+        id: 1,
+        amount: 10000,
+        type: 'debit',
+        timestamp: NOW,
+        accountId: 1,
+        merchant: 'HDFC Bank',
+      },
+      {
+        id: 2,
+        amount: 10000,
+        type: 'credit',
+        timestamp: NOW + 120_000,
+        accountId: 2,
+        merchant: 'ICICI Bank',
+      },
+      {
+        id: 3,
+        amount: 4500,
+        type: 'debit',
+        timestamp: NOW,
+        accountId: 1,
+        merchant: 'Rahul',
+        selfTransferStatus: 'not_self_transfer',
+      },
+      {
+        id: 4,
+        amount: 4500,
+        type: 'credit',
+        timestamp: NOW + 60_000,
+        accountId: 2,
+        merchant: 'Rahul',
+      },
+      {
+        id: 5,
+        amount: 1200,
+        type: 'debit',
+        timestamp: NOW,
+        accountId: null,
+        merchant: 'UPI Transfer',
+      },
+      {
+        id: 6,
+        amount: 1200,
+        type: 'credit',
+        timestamp: NOW + 10 * 3600 * 1000,
+        accountId: null,
+        merchant: 'UPI Credit',
+      },
+    ]);
+
+    expect(Array.from(confirmedIds)).toEqual([1, 2]);
+    expect(Array.from(suspectedIds)).toEqual([5, 6]);
+    expect(confirmedIds.has(3)).toBe(false);
+    expect(confirmedIds.has(4)).toBe(false);
   });
 });

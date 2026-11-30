@@ -23,7 +23,7 @@ export const useFilterStore = create<FilterStoreState>()((set) => ({
   type: 'all',
   categoryId: null,
   accountId: null,
-  datePreset: 'all',
+  datePreset: 'this_month',
   includeExcluded: true,
   setSearch: (search) => set({ search }),
   setType: (type) => set({ type }),

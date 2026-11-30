@@ -75,12 +75,12 @@ export default function TabsLayout() {
 
         return (
           <View
-            className="flex-row items-center border-t border-border bg-surface px-2 pt-1.5"
+            className="flex-row items-center border-t border-border bg-surface px-2 pt-2"
             style={{ paddingBottom: bottomPad }}>
             {renderTab(TAB_ITEMS[0])}
             {renderTab(TAB_ITEMS[1])}
 
-            {/* Center Elevated '+' Compose Button */}
+            {/* Center Standard 56dp '+' Compose FAB */}
             <View className="items-center justify-center px-2">
               <Pressable
                 onPress={() => {
@@ -88,8 +88,9 @@ export default function TabsLayout() {
                   router.push('/compose');
                 }}
                 accessibilityLabel="New message"
-                className="-mt-4 h-12 w-12 items-center justify-center rounded-full border-4 border-bg bg-accent active:opacity-85">
-                <Plus size={22} color={theme.colors.onPrimary} strokeWidth={2.4} />
+                style={{ elevation: 4 }}
+                className="-mt-5 h-14 w-14 items-center justify-center rounded-full border-[3px] border-bg bg-accent shadow-md active:opacity-85">
+                <Plus size={26} color={theme.colors.onPrimary} strokeWidth={2.4} />
               </Pressable>
             </View>
 

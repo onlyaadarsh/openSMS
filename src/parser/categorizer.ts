@@ -139,11 +139,23 @@ export const DEFAULT_CATEGORY_KEYWORDS: Record<string, string[]> = {
     'spotify',
     'jiosaavn',
     'youtube',
+    'youtube premium',
+    'youtube music',
     'prime video',
+    'amazon prime',
     'hotstar',
     'jiohotstar',
+    'sonyliv',
+    'sony liv',
+    'zee5',
+    'audible',
+    'kindle',
     'apple.com/bill',
+    'apple services',
+    'itunes',
     'google one',
+    'google play',
+    'play store',
     'google cloud',
     'aws india',
     'spaceship',
@@ -151,9 +163,27 @@ export const DEFAULT_CATEGORY_KEYWORDS: Record<string, string[]> = {
     'chatgpt',
     'openai',
     'claude',
+    'anthropic',
+    'cursor',
+    'perplexity',
+    'midjourney',
     'github',
     'notion',
     'figma',
+    'canva',
+    'adobe',
+    'microsoft',
+    'dropbox',
+    'hostinger',
+    'godaddy',
+    'cloudflare',
+    'vercel',
+    'digitalocean',
+    'hetzner',
+    'discord',
+    'linkedin',
+    'swiggy one',
+    'zomato gold',
     'naukri',
     'speakx',
     'cult.fit',
@@ -175,6 +205,9 @@ export const DEFAULT_CATEGORY_KEYWORDS: Record<string, string[]> = {
 
 const CREDIT_CARD_BILL_RE =
   /(?:\b(?:payment|repayment|overdue\s+payment)\b[^.\n]{0,80}\b(?:credit\s*card|card\s+account|levelup\s*cc)\b|\b(?:thank\s+you\s+for\s+(?:your\s+)?payment|payment\s+of|repayment\s+of)[^.\n]{0,80}\btowards\s+your\s+[a-z0-9 ]*?(?:credit\s*card|levelup\s*cc)\b|^\s*(?:axis\s+bank|hdfc|icici|kotak|sbi|slice|idfc|cub)\s+credit\s*card\b|\bcred\s*club\b|\bdreamplug\b|\bcredpay)/i;
+
+const SUBSCRIPTION_BRAND_OR_MANDATE_RE =
+  /\b(?:netflix|spotify|jiosaavn|youtube\s*(?:premium|music)?|prime\s*video|amazon\s*prime|jiohotstar|hotstar|sony\s*liv|sonyliv|zee5|audible|apple\.com\/bill|apple\s+services|itunes|google\s*one|google\s*play|play\s*store|google\s*cloud|icloud|chatgpt|openai|claude|anthropic|cursor|perplexity|midjourney|github|notion|figma|canva|adobe|dropbox|hostinger|godaddy|cloudflare|vercel|digitalocean|hetzner|swiggy\s*one|zomato\s*gold|cult\.?fit|speakx)\b|\b(?:auto[\s-]?pay|e[\s-]?mandate|upi[\s-]?mandate|standing\s+instruction|si\s+debit|auto[\s-]?renew(?:al|ed)?|subscription\s+(?:renewed|charge|fee|plan|payment)|membership\s+(?:fee|plan|renew(?:ed|al)?)|recurring\s+(?:payment|charge|mandate))\b/i;
 
 const SALARY_CREDIT_RE =
   /\b(?:salary|payroll|stipend|wages|sal[\s*_-]*(?:cr|credit)|dividend|monthly\s+interest|interest\s+credited)\b/i;
@@ -230,6 +263,15 @@ export function resolveCategoryId(
   if (TRANSFER_CONTEXT_RE.test(merchant) || TRANSFER_CONTEXT_RE.test(haystack)) {
     const transferId = byName.get('transfer');
     if (transferId !== undefined) return transferId;
+  }
+
+  if (
+    type === 'debit' &&
+    (SUBSCRIPTION_BRAND_OR_MANDATE_RE.test(merchant) ||
+      SUBSCRIPTION_BRAND_OR_MANDATE_RE.test(haystack))
+  ) {
+    const subId = byName.get('subscriptions');
+    if (subId !== undefined) return subId;
   }
 
   if (type === 'credit' && (SALARY_CREDIT_RE.test(haystack) || ICICI_PAYROLL_CMS_RE.test(haystack)) && !LOAN_PLCC_RE.test(haystack)) {

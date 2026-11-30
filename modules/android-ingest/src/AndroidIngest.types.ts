@@ -57,6 +57,22 @@ export type DeleteSystemSmsResult = {
   isDefaultSmsApp: boolean;
 };
 
+export type EmergencyAlertNativeRecord = {
+  id: string;
+  title: string;
+  body: string;
+  receivedAt: number;
+  severity: 'extreme' | 'severe' | 'public' | 'test';
+  source: 'cell_broadcast';
+};
+
+export type NotificationPreferencesNativeInput = {
+  showOnLockScreen: boolean;
+  deliveryStatus: boolean;
+  deliverySound: boolean;
+  groupNotifications: boolean;
+};
+
 export type AndroidIngestModuleEvents = {
   onIncomingMessage: (params: NativeIncomingMessagePayload) => void;
 };

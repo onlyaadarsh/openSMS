@@ -27,6 +27,11 @@
       </intent-filter>
     </receiver>
 
+    <!-- Carrier delivery report receiver for outgoing SMS -->
+    <receiver
+      android:name="dev.opensms.ingest.SmsDeliveryReceiver"
+      android:exported="false" />
+
     <!-- 1/4 Mandatory Default SMS Component: SMS_DELIVER -->
     <receiver
       android:name="dev.opensms.ingest.SmsDeliverReceiver"

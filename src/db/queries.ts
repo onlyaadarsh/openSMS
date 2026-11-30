@@ -1,20 +1,19 @@
-import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lte, or, sql } from 'drizzle-orm';
 
 import {
+  classifySelfTransferHeuristic,
   computeEnrichmentPatch,
+  DEDUP_WINDOW_MS,
   DEFAULT_CATEGORIES,
   DEFAULT_CATEGORY_KEYWORDS,
-  DEDUP_WINDOW_MS,
   findDuplicateTransaction,
-  type ParseResult,
+  findPairedSelfTransfers,
   parseMessage,
+  type ParseResult,
   type RawInputMessage,
   resolveCategoryId,
+  type SelfTransferStatus,
 } from '@/parser';
-import {
-  type ExportableTransaction,
-  type FullBackupPayload,
-} from '@/utils/exportFormat';
 import {
   daysAgoMs,
   endOfMonthMs,
@@ -24,8 +23,13 @@ import {
   startOfDayMs,
   startOfMonthMs,
 } from '@/utils/date';
+import { isEmergencyAlertMessage } from '@/utils/emergencyAlerts';
+import {
+  type ExportableTransaction,
+  type FullBackupPayload,
+} from '@/utils/exportFormat';
 import { computeMessageFingerprint } from '@/utils/hash';
-import { normalizeThreadAddress } from '@/utils/phone';
+import { expandThreadAddressVariants, normalizeThreadAddress } from '@/utils/phone';
 
 import { db } from './client';
 import {
@@ -179,8 +183,13 @@ export async function insertRawMessageAndTransaction(
   );
 
   return db.transaction((tx) => {
-    const duplicateRaw = tx
-      .select({ id: rawMessages.id, bucket: rawMessages.bucket })
+    let duplicateRaw = tx
+      .select({
+        id: rawMessages.id,
+        bucket: rawMessages.bucket,
+        deliveryStatus: rawMessages.deliveryStatus,
+        systemSmsId: rawMessages.systemSmsId,
+      })
       .from(rawMessages)
       .where(
         msg.systemSmsId
@@ -190,7 +199,45 @@ export async function insertRawMessageAndTransaction(
       .limit(1)
       .get();
 
+    if (!duplicateRaw && direction === 'outbound' && msg.deliveryStatus === 'delivered') {
+      duplicateRaw = tx
+        .select({
+          id: rawMessages.id,
+          bucket: rawMessages.bucket,
+          deliveryStatus: rawMessages.deliveryStatus,
+          systemSmsId: rawMessages.systemSmsId,
+        })
+        .from(rawMessages)
+        .where(
+          and(
+            eq(rawMessages.direction, 'outbound'),
+            eq(rawMessages.threadAddress, threadAddress),
+            eq(rawMessages.body, msg.body),
+            gte(rawMessages.receivedAt, msg.receivedAt - 300_000),
+            inArray(rawMessages.deliveryStatus, ['sending', 'sent'])
+          )
+        )
+        .orderBy(desc(rawMessages.receivedAt))
+        .limit(1)
+        .get();
+    }
+
     if (duplicateRaw) {
+      if (
+        direction === 'outbound' &&
+        msg.deliveryStatus === 'delivered' &&
+        duplicateRaw.deliveryStatus !== 'delivered'
+      ) {
+        tx.update(rawMessages)
+          .set({
+            deliveryStatus: 'delivered',
+            ...(msg.systemSmsId && !duplicateRaw.systemSmsId
+              ? { systemSmsId: msg.systemSmsId }
+              : {}),
+          })
+          .where(eq(rawMessages.id, duplicateRaw.id))
+          .run();
+      }
       if (
         (duplicateRaw.bucket === 'personal' || duplicateRaw.bucket === 'promo') &&
         parseResult.bucket === 'otp'
@@ -309,6 +356,63 @@ export async function insertRawMessageAndTransaction(
       allCategories
     );
 
+    const catObj = allCategories.find((c) => c.id === categoryId);
+    let selfTransferStatus: SelfTransferStatus = classifySelfTransferHeuristic({
+      merchant: parsed.merchant,
+      body: msg.body,
+      type: parsed.type,
+      categoryName: catObj?.name ?? null,
+    });
+
+    // Check for an opposite-type transaction of matching amount within 6 hours across a different account
+    const pairStart = parsed.timestamp - 6 * 60 * 60 * 1000;
+    const pairEnd = parsed.timestamp + 6 * 60 * 60 * 1000;
+    const oppositeType = parsed.type === 'debit' ? 'credit' : 'debit';
+    const pairCandidates = tx
+      .select({
+        id: transactions.id,
+        amount: transactions.amount,
+        accountId: transactions.accountId,
+        selfTransferStatus: transactions.selfTransferStatus,
+      })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.type, oppositeType),
+          gte(transactions.timestamp, pairStart),
+          lte(transactions.timestamp, pairEnd)
+        )
+      )
+      .all();
+
+    const matchedPartner = pairCandidates.find(
+      (p) =>
+        p.selfTransferStatus !== 'not_self_transfer' &&
+        Math.abs(p.amount - parsed.amount) <= 1 &&
+        p.accountId !== null &&
+        accountId !== null &&
+        p.accountId !== accountId
+    );
+
+    const transferCategory = allCategories.find((c) => c.name.toLowerCase() === 'transfer');
+    let finalCategoryId = categoryId;
+    if (matchedPartner) {
+      selfTransferStatus = 'confirmed';
+      if (transferCategory) {
+        finalCategoryId = transferCategory.id;
+      }
+      tx.update(transactions)
+        .set({
+          selfTransferStatus: 'confirmed',
+          isExcluded: true,
+          ...(transferCategory ? { categoryId: transferCategory.id } : {}),
+        })
+        .where(eq(transactions.id, matchedPartner.id))
+        .run();
+    } else if (selfTransferStatus === 'confirmed' && transferCategory) {
+      finalCategoryId = transferCategory.id;
+    }
+
     const insertedTxn = tx
       .insert(transactions)
       .values({
@@ -316,12 +420,13 @@ export async function insertRawMessageAndTransaction(
         currency: parsed.currency,
         type: parsed.type,
         merchant: parsed.merchant,
-        categoryId,
+        categoryId: finalCategoryId,
         accountId,
         paymentMethod: parsed.paymentMethod,
         referenceId: parsed.referenceId ?? null,
         timestamp: parsed.timestamp,
-        isExcluded: false,
+        isExcluded: selfTransferStatus === 'confirmed',
+        selfTransferStatus,
         notes: null,
         rawMessageId,
         createdAt: Date.now(),
@@ -445,19 +550,16 @@ export async function updateRawMessageDeliveryStatus(
 }
 
 export async function markThreadMessagesRead(threadAddress: string): Promise<number> {
-  const rawTarget = threadAddress.trim();
-  const normalized = normalizeThreadAddress(rawTarget);
+  const variants = expandThreadAddressVariants(threadAddress);
+  if (variants.length === 0) return 0;
+  const whereThread =
+    variants.length === 1
+      ? eq(rawMessages.threadAddress, variants[0])
+      : sql`(${inArray(rawMessages.threadAddress, variants)} OR ${inArray(rawMessages.sender, variants)})`;
   const res = await db
     .update(rawMessages)
     .set({ isRead: true })
-    .where(
-      and(
-        rawTarget && rawTarget !== normalized
-          ? inArray(rawMessages.threadAddress, [normalized, rawTarget])
-          : eq(rawMessages.threadAddress, normalized),
-        eq(rawMessages.isRead, false)
-      )
-    );
+    .where(and(whereThread, eq(rawMessages.isRead, false)));
   return Number((res as { changes?: number } | undefined)?.changes ?? 0);
 }
 
@@ -489,47 +591,51 @@ export async function getRawMessageDetails(rawMessageId: number): Promise<RawMes
 
 export async function markThreadsUnread(threadAddresses: string[]): Promise<number> {
   if (threadAddresses.length === 0) return 0;
-  let updated = 0;
 
-  db.transaction((tx) => {
-    for (const rawAddr of threadAddresses) {
-      const rawTarget = rawAddr.trim();
-      if (!rawTarget) continue;
-      const normalized = normalizeThreadAddress(rawTarget);
-      const whereThread =
-        rawTarget !== normalized
-          ? inArray(rawMessages.threadAddress, [normalized, rawTarget])
-          : eq(rawMessages.threadAddress, normalized);
+  const targetIds = new Set<number>();
+  for (const rawAddr of threadAddresses) {
+    const variants = expandThreadAddressVariants(rawAddr);
+    if (variants.length === 0) continue;
 
-      const latestInbound = tx
-        .select({ id: rawMessages.id, isRead: rawMessages.isRead })
-        .from(rawMessages)
-        .where(and(whereThread, eq(rawMessages.direction, 'inbound')))
-        .orderBy(desc(rawMessages.receivedAt))
-        .limit(1)
-        .get();
+    const whereThread =
+      variants.length === 1
+        ? sql`(${rawMessages.threadAddress} = ${variants[0]} OR ${rawMessages.sender} = ${variants[0]})`
+        : sql`(${inArray(rawMessages.threadAddress, variants)} OR ${inArray(rawMessages.sender, variants)})`;
 
-      const target =
-        latestInbound ??
-        tx
-          .select({ id: rawMessages.id, isRead: rawMessages.isRead })
-          .from(rawMessages)
-          .where(whereThread)
-          .orderBy(desc(rawMessages.receivedAt))
-          .limit(1)
-          .get();
+    const candidates = await db
+      .select({
+        id: rawMessages.id,
+        bucket: rawMessages.bucket,
+        direction: rawMessages.direction,
+        receivedAt: rawMessages.receivedAt,
+      })
+      .from(rawMessages)
+      .where(whereThread)
+      .orderBy(desc(rawMessages.receivedAt))
+      .limit(25);
 
-      if (target && target.isRead) {
-        tx.update(rawMessages)
-          .set({ isRead: false })
-          .where(eq(rawMessages.id, target.id))
-          .run();
-        updated++;
+    if (candidates.length === 0) continue;
+
+    // Mark latest overall message unread plus latest message per bucket so active filter tabs update immediately.
+    targetIds.add(candidates[0].id);
+    const seenBuckets = new Set<string>([candidates[0].bucket]);
+    for (let i = 1; i < candidates.length; i++) {
+      const row = candidates[i];
+      if (!seenBuckets.has(row.bucket)) {
+        seenBuckets.add(row.bucket);
+        targetIds.add(row.id);
       }
     }
-  });
+  }
 
-  return updated;
+  if (targetIds.size === 0) return 0;
+
+  const idList = Array.from(targetIds);
+  const res = await db
+    .update(rawMessages)
+    .set({ isRead: false })
+    .where(inArray(rawMessages.id, idList));
+  return Number((res as { changes?: number } | undefined)?.changes ?? idList.length);
 }
 
 export async function setMessagesStarred(
@@ -659,6 +765,7 @@ export interface TransactionDetailItem {
   referenceId: string | null;
   timestamp: number;
   isExcluded: boolean;
+  selfTransferStatus?: SelfTransferStatus;
   notes: string | null;
   rawMessageId: number | null;
   rawSender: string | null;
@@ -698,6 +805,7 @@ export async function getTransactionsWithDetails(
       referenceId: transactions.referenceId,
       timestamp: transactions.timestamp,
       isExcluded: transactions.isExcluded,
+      selfTransferStatus: transactions.selfTransferStatus,
       notes: transactions.notes,
       rawMessageId: transactions.rawMessageId,
       rawSender: rawMessages.sender,
@@ -1165,6 +1273,7 @@ export async function updateTransactionDetails(
     categoryId?: number | null;
     notes?: string | null;
     isExcluded?: boolean;
+    selfTransferStatus?: SelfTransferStatus;
   },
   learnRule?: { merchant: string; categoryId: number }
 ): Promise<void> {
@@ -1192,6 +1301,41 @@ export async function updateTransactionDetails(
       }
     }
   }
+}
+
+/**
+ * Resolves a suspected or ordinary transaction as either a confirmed Self Transfer
+ * (excluded from Analytics spend/income) or explicitly Not a Self Transfer (counted in Analytics).
+ */
+export async function resolveSelfTransferStatus(
+  transactionId: number,
+  isSelfTransfer: boolean
+): Promise<void> {
+  if (isSelfTransfer) {
+    const transferCat = await db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(eq(categories.name, 'Transfer'))
+      .limit(1)
+      .get();
+    await db
+      .update(transactions)
+      .set({
+        selfTransferStatus: 'confirmed',
+        isExcluded: true,
+        ...(transferCat ? { categoryId: transferCat.id } : {}),
+      })
+      .where(eq(transactions.id, transactionId));
+    return;
+  }
+
+  await db
+    .update(transactions)
+    .set({
+      selfTransferStatus: 'not_self_transfer',
+      isExcluded: false,
+    })
+    .where(eq(transactions.id, transactionId));
 }
 
 export interface InboxData {
@@ -1340,7 +1484,14 @@ export async function restoreFullBackupData(payload: FullBackupPayload): Promise
       tx.insert(merchantRules).values(payload.merchantRules).run();
     }
     if (payload.transactions.length > 0) {
-      tx.insert(transactions).values(payload.transactions).run();
+      tx.insert(transactions)
+        .values(
+          payload.transactions.map((t) => ({
+            ...t,
+            selfTransferStatus: t.selfTransferStatus ?? 'none',
+          }))
+        )
+        .run();
     }
   });
 }
@@ -1355,7 +1506,7 @@ export async function clearAllUserData(): Promise<void> {
   await ensureBaseSeeds();
 }
 
-export const CURRENT_PARSER_MIGRATION_VERSION = 2;
+export const CURRENT_PARSER_MIGRATION_VERSION = 4;
 
 /**
  * Re-parses previously ingested transactions against improved regex/merchant/categorizer rules
@@ -1463,7 +1614,128 @@ export async function runParserReclassificationMigration(): Promise<{
         updated++;
       }
     }
+
+    // Backfill self-transfer statuses (explicit heuristics + paired cross-account debit/credit)
+    const catNameById = new Map(allCats.map((c) => [c.id, c.name]));
+    const transferCatId = allCats.find((c) => c.name.toLowerCase() === 'transfer')?.id ?? null;
+
+    const allTxns = tx
+      .select({
+        id: transactions.id,
+        amount: transactions.amount,
+        type: transactions.type,
+        merchant: transactions.merchant,
+        categoryId: transactions.categoryId,
+        accountId: transactions.accountId,
+        referenceId: transactions.referenceId,
+        timestamp: transactions.timestamp,
+        isExcluded: transactions.isExcluded,
+        selfTransferStatus: transactions.selfTransferStatus,
+        rawBody: rawMessages.body,
+      })
+      .from(transactions)
+      .leftJoin(rawMessages, eq(transactions.rawMessageId, rawMessages.id))
+      .all();
+
+    const { confirmedIds, suspectedIds } = findPairedSelfTransfers(
+      allTxns.map((t) => ({
+        id: t.id,
+        amount: t.amount,
+        type: t.type,
+        timestamp: t.timestamp,
+        accountId: t.accountId,
+        referenceId: t.referenceId,
+        merchant: t.merchant,
+        categoryName: t.categoryId ? catNameById.get(t.categoryId) ?? null : null,
+        rawBody: t.rawBody,
+        selfTransferStatus: t.selfTransferStatus,
+      }))
+    );
+
+    for (const t of allTxns) {
+      if (t.selfTransferStatus === 'not_self_transfer') continue;
+
+      const heuristic = classifySelfTransferHeuristic({
+        merchant: t.merchant,
+        body: t.rawBody,
+        type: t.type,
+        categoryName: t.categoryId ? catNameById.get(t.categoryId) ?? null : null,
+      });
+
+      const nextStatus: SelfTransferStatus =
+        confirmedIds.has(t.id) || heuristic === 'confirmed'
+          ? 'confirmed'
+          : suspectedIds.has(t.id) || heuristic === 'suspected'
+            ? 'suspected'
+            : t.selfTransferStatus;
+
+      if (nextStatus !== t.selfTransferStatus) {
+        const nextExcluded = nextStatus === 'confirmed' ? true : t.isExcluded;
+        const nextCat = nextStatus === 'confirmed' && transferCatId ? transferCatId : t.categoryId;
+        tx.update(transactions)
+          .set({
+            selfTransferStatus: nextStatus,
+            isExcluded: nextExcluded,
+            categoryId: nextCat,
+          })
+          .where(eq(transactions.id, t.id))
+          .run();
+        updated++;
+      }
+    }
   });
 
   return { updated, removed };
+}
+
+export interface EmergencyAlertRawRecord {
+  id: number;
+  sender: string;
+  body: string;
+  receivedAt: number;
+  systemSmsId: string | null;
+}
+
+export async function getEmergencyAlertRawMessages(): Promise<EmergencyAlertRawRecord[]> {
+  const prefilter = or(
+    sql`instr(lower(${rawMessages.sender}), 'ndma') > 0`,
+    sql`instr(lower(${rawMessages.sender}), 'sdma') > 0`,
+    sql`instr(lower(${rawMessages.sender}), 'sachet') > 0`,
+    sql`instr(lower(${rawMessages.sender}), 'broadcast') > 0`,
+    sql`instr(lower(${rawMessages.sender}), 'emergency') > 0`,
+    sql`instr(lower(${rawMessages.sender}), 'gov') > 0`,
+    inArray(rawMessages.sender, ['112', '1070', '1077', '1078']),
+    sql`instr(lower(${rawMessages.body}), 'emergency alert') > 0`,
+    sql`instr(lower(${rawMessages.body}), 'extreme alert') > 0`,
+    sql`instr(lower(${rawMessages.body}), 'severe alert') > 0`,
+    sql`instr(lower(${rawMessages.body}), 'presidential alert') > 0`,
+    sql`instr(lower(${rawMessages.body}), 'national alert') > 0`,
+    sql`instr(lower(${rawMessages.body}), 'public safety alert') > 0`,
+    sql`instr(lower(${rawMessages.body}), 'amber alert') > 0`,
+    sql`instr(lower(${rawMessages.body}), 'cell broadcast') > 0`,
+    sql`instr(lower(${rawMessages.body}), 'disaster management') > 0`,
+    sql`instr(lower(${rawMessages.body}), 'telecommunications') > 0`,
+    sql`instr(lower(${rawMessages.body}), 'sachet') > 0`,
+    sql`instr(lower(${rawMessages.body}), 'ndma') > 0`,
+    sql`instr(lower(${rawMessages.body}), 'tsunami') > 0`,
+    sql`instr(lower(${rawMessages.body}), 'earthquake') > 0`,
+    sql`instr(lower(${rawMessages.body}), 'flash flood') > 0`,
+    sql`instr(lower(${rawMessages.body}), 'cyclone') > 0`,
+    sql`instr(lower(${rawMessages.body}), 'landslide') > 0`
+  );
+
+  const rows = await db
+    .select({
+      id: rawMessages.id,
+      sender: rawMessages.sender,
+      body: rawMessages.body,
+      receivedAt: rawMessages.receivedAt,
+      systemSmsId: rawMessages.systemSmsId,
+    })
+    .from(rawMessages)
+    .where(and(eq(rawMessages.direction, 'inbound'), prefilter))
+    .orderBy(desc(rawMessages.receivedAt))
+    .limit(250);
+
+  return rows.filter((row) => isEmergencyAlertMessage(row.sender, row.body));
 }

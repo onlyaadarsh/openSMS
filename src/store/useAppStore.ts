@@ -6,6 +6,20 @@ import { normalizeThreadAddress } from '@/utils/phone';
 
 export type BackgroundSyncPhase = 'idle' | 'quick_30d' | 'deep_180d';
 
+export interface NotificationPreferences {
+  showOnLockScreen: boolean;
+  deliveryStatus: boolean;
+  deliverySound: boolean;
+  groupNotifications: boolean;
+}
+
+export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
+  showOnLockScreen: true,
+  deliveryStatus: true,
+  deliverySound: true,
+  groupNotifications: true,
+};
+
 interface AppStoreState {
   hasCompletedOnboarding: boolean;
   hasAcceptedDisclosure: boolean;
@@ -19,6 +33,8 @@ interface AppStoreState {
   parserMigrationVersion: number;
   preferredSimSubscriptionId: number | null;
   pinnedThreads: string[];
+  dismissedEmergencyAlertIds: string[];
+  notificationPrefs: NotificationPreferences;
   setOnboardingComplete: (done: boolean) => void;
   setDisclosureAccepted: (accepted: boolean) => void;
   setInitialBackfillDone: (timestamp: number) => void;
@@ -29,6 +45,11 @@ interface AppStoreState {
   togglePinThread: (threadAddress: string) => void;
   setThreadsPinned: (threadAddresses: string[], pinned: boolean) => void;
   unpinThreads: (threadAddresses: string[]) => void;
+  dismissEmergencyAlerts: (ids: string[]) => void;
+  setNotificationPref: <K extends keyof NotificationPreferences>(
+    key: K,
+    value: NotificationPreferences[K]
+  ) => void;
   bumpDataVersion: () => void;
   bumpMessageVersion: () => void;
   resetAppState: () => void;
@@ -49,6 +70,8 @@ export const useAppStore = create<AppStoreState>()(
       parserMigrationVersion: 0,
       preferredSimSubscriptionId: null,
       pinnedThreads: [],
+      dismissedEmergencyAlertIds: [],
+      notificationPrefs: { ...DEFAULT_NOTIFICATION_PREFERENCES },
       setOnboardingComplete: (hasCompletedOnboarding) => set({ hasCompletedOnboarding }),
       setDisclosureAccepted: (hasAcceptedDisclosure) => set({ hasAcceptedDisclosure }),
       setInitialBackfillDone: (lastBackfillAt) =>
@@ -98,6 +121,30 @@ export const useAppStore = create<AppStoreState>()(
             pinnedThreads: s.pinnedThreads.filter((t) => !removeSet.has(t)),
           };
         }),
+      dismissEmergencyAlerts: (ids) =>
+        set((s) => {
+          const clean = ids.map((id) => id.trim()).filter(Boolean);
+          if (clean.length === 0) return s;
+          const existing = new Set(s.dismissedEmergencyAlertIds);
+          const next = [...s.dismissedEmergencyAlertIds];
+          let changed = false;
+          for (const id of clean) {
+            if (!existing.has(id)) {
+              existing.add(id);
+              next.push(id);
+              changed = true;
+            }
+          }
+          return changed ? { dismissedEmergencyAlertIds: next } : s;
+        }),
+      setNotificationPref: (key, value) =>
+        set((s) => ({
+          notificationPrefs: {
+            ...DEFAULT_NOTIFICATION_PREFERENCES,
+            ...s.notificationPrefs,
+            [key]: value,
+          },
+        })),
       bumpDataVersion: () =>
         set((s) => ({
           dataVersion: s.dataVersion + 1,
@@ -127,6 +174,8 @@ export const useAppStore = create<AppStoreState>()(
         parserMigrationVersion: state.parserMigrationVersion,
         preferredSimSubscriptionId: state.preferredSimSubscriptionId,
         pinnedThreads: state.pinnedThreads,
+        dismissedEmergencyAlertIds: state.dismissedEmergencyAlertIds,
+        notificationPrefs: state.notificationPrefs,
       }),
     }
   )

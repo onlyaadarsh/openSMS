@@ -131,7 +131,7 @@ describe('buildDashboardSummaryFromWindow', () => {
 });
 
 describe('buildLedgerInsights & buildRichLedgerInsights', () => {
-  it('only flags consecutive same-time monthly charges as recurring subscriptions, ignoring same-month or single charges', () => {
+  it('analyzes valid subscriptions via Subscriptions category, AutoPay mandates, and multi-month cadence while excluding irregular/discretionary charges', () => {
     const now = new Date(2026, 10, 25, 12, 0, 0).getTime(); // Nov 25, 2026
     const oct15 = new Date(2026, 9, 15, 10, 0, 0).getTime();
     const nov15 = new Date(2026, 10, 15, 10, 0, 0).getTime();
@@ -140,10 +140,11 @@ describe('buildLedgerInsights & buildRichLedgerInsights', () => {
     const aug31 = new Date(2026, 7, 31, 10, 0, 0).getTime();
     const oct25 = new Date(2026, 9, 25, 10, 0, 0).getTime();
 
-    const insights = buildLedgerInsights(
+    const rich = buildRichLedgerInsights(
       [
-        // True monthly recurring (Oct 15 & Nov 15, consistent amount)
+        // True monthly recurring subscription (Oct 15 & Nov 15, consistent amount)
         {
+          id: 1,
           merchant: 'Spotify',
           amount: 119,
           timestamp: oct15,
@@ -152,6 +153,7 @@ describe('buildLedgerInsights & buildRichLedgerInsights', () => {
           categoryColor: '#EC4899',
         },
         {
+          id: 2,
           merchant: 'spotify ',
           amount: 119,
           timestamp: nov15,
@@ -159,8 +161,9 @@ describe('buildLedgerInsights & buildRichLedgerInsights', () => {
           categoryName: 'Subscriptions',
           categoryColor: '#EC4899',
         },
-        // Same-month duplicate amount -> NOT recurring
+        // Same-month duplicate amount Food -> NOT a subscription
         {
+          id: 3,
           merchant: 'Anil Kumar',
           amount: 40,
           timestamp: nov02,
@@ -169,6 +172,7 @@ describe('buildLedgerInsights & buildRichLedgerInsights', () => {
           categoryColor: '#10B981',
         },
         {
+          id: 4,
           merchant: 'Anil Kumar',
           amount: 40,
           timestamp: nov10,
@@ -176,8 +180,9 @@ describe('buildLedgerInsights & buildRichLedgerInsights', () => {
           categoryName: 'Food',
           categoryColor: '#10B981',
         },
-        // Irregular 2-month gap (Aug 31 & Oct 25, skipped Sep) -> NOT recurring
+        // Irregular non-subscription payments -> NOT a subscription
         {
+          id: 5,
           merchant: 'Mohd Ibrahim',
           amount: 120,
           timestamp: aug31,
@@ -186,6 +191,7 @@ describe('buildLedgerInsights & buildRichLedgerInsights', () => {
           categoryColor: '#71717A',
         },
         {
+          id: 6,
           merchant: 'Mohd Ibrahim',
           amount: 120,
           timestamp: oct25,
@@ -193,8 +199,9 @@ describe('buildLedgerInsights & buildRichLedgerInsights', () => {
           categoryName: 'Other',
           categoryColor: '#71717A',
         },
-        // Single Subscriptions payment -> NOT recurring
+        // Active explicit Subscription (even single cycle / recently synced) -> IS detected
         {
+          id: 7,
           merchant: 'iCloud+',
           amount: 75,
           timestamp: nov10,
@@ -202,21 +209,45 @@ describe('buildLedgerInsights & buildRichLedgerInsights', () => {
           categoryName: 'Subscriptions',
           categoryColor: '#EC4899',
         },
+        // Explicit AutoPay / E-Mandate SMS -> IS detected as AutoPay subscription
+        {
+          id: 8,
+          merchant: 'ChatGPT Plus',
+          amount: 1950,
+          timestamp: nov02,
+          categoryId: 4,
+          categoryName: 'Other',
+          categoryColor: '#71717A',
+          rawBody: 'Rs.1950.00 debited via UPI AutoPay e-mandate for ChatGPT Plus subscription.',
+        },
       ],
       [
         { id: 1, name: 'Subscriptions', color: '#EC4899' },
         { id: 3, name: 'Food', color: '#10B981' },
         { id: 4, name: 'Other', color: '#71717A' },
       ],
-      now
+      { now }
     );
 
-    expect(insights.recurringSubscriptions.map((s) => s.merchant)).toEqual(['Spotify']);
-    expect(insights.recurringSubscriptions[0]).toMatchObject({
+    expect(rich.insights.recurringSubscriptions.map((s) => s.merchant)).toEqual([
+      'ChatGPT Plus',
+      'Spotify',
+      'iCloud+',
+    ]);
+    expect(rich.insights.recurringSubscriptions[0]).toMatchObject({
+      estimatedAmount: 1950,
+      cadenceLabel: 'AutoPay',
+    });
+    expect(rich.insights.recurringSubscriptions[1]).toMatchObject({
       estimatedAmount: 119,
       cadenceLabel: 'Monthly',
       occurrences: 2,
     });
+    expect(rich.insights.recurringSubscriptions[2]).toMatchObject({
+      estimatedAmount: 75,
+      cadenceLabel: 'Monthly',
+    });
+    expect(rich.subscriptionTransactions['chatgpt plus']?.map((t) => t.id)).toEqual([8]);
   });
 
   it('filters Top Merchants, Spend Channels, Category Comparison, and Drawer transactions when a date range (e.g. 7D) is active', () => {
