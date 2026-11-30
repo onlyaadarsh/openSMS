@@ -32,7 +32,7 @@ export const PARSER_CONFIG = {
     '\b(?:netflix|spotify|jiosaavn|youtube\s*(?:premium|music)?|prime\s*video|amazon\s*prime|jiohotstar|hotstar|sony\s*liv|sonyliv|zee5|audible|apple\.com\/bill|apple\s+services|itunes|google\s*one|google\s*play|play\s*store|google\s*cloud|icloud|chatgpt|openai|claude|anthropic|cursor|perplexity|midjourney|github|notion|figma|canva|adobe|dropbox|hostinger|godaddy|cloudflare|vercel|digitalocean|hetzner|swiggy\s*one|zomato\s*gold|cult\.?fit|speakx)\b|\b(?:auto[\s-]?pay|e[\s-]?mandate|upi[\s-]?mandate|standing\s+instruction|si\s+debit|auto[\s-]?renew(?:al|ed)?|subscription\s+(?:renewed|charge|fee|plan|payment)|membership\s+(?:fee|plan|renew(?:ed|al)?)|recurring\s+(?:payment|charge|mandate))\b',
   salaryCreditPattern:
     '\b(?:salary|payroll|stipend|wages|sal[\s*_-]*(?:cr|credit)|dividend|monthly\s+interest|interest\s+credited)\b',
-  iciciPayrollCmsPattern: '\binfo\s+cms\*\s*cms\d+\*',
+  iciciPayrollCmsPattern: '\\binfo\\s+cms\\*\\s*cms\\d+\\*',
   loanPlccPattern: '\b(?:plcc|cc\s+icici\s+plcc|loan\s+disburs|pay\s*later)\b',
   transferContextPattern:
     '(?:^acct\s+[*xX]*\d{3,4}$|&\s*acct\s+[*xX]*\d{3,4}\s+credited|\bself\s+transfer\b|\bto\s+self\b|\blinked\s+to\s+mobile\b|\bcred\s+wallet\b|\bupdate\s+from\s+cred\s+wallet\b|\blendenclub\b|\bgroww\s+withdraw\b)',

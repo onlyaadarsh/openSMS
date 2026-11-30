@@ -13,7 +13,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppState, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AppFooter, AppText, Badge } from '@/components';
+import { AppFooter, AppText } from '@/components';
 import { SettingsSectionList } from '@/components/Setting/SettingSelectionList';
 import { getNativePermissionState, type BridgePermissionState } from '@/services';
 import { useTheme } from '@/theme';
@@ -132,17 +132,11 @@ export default function SettingsMenuScreen() {
 
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-bg">
-      <View className="flex-row items-start justify-between border-b border-border px-4 pt-4 pb-4">
-        <View className="flex-1 pr-3">
-          <AppText variant="title" weight="700" className="text-[24px] leading-[30px]">
+      <View className="flex-row items-start justify-between px-4 pt-3 pb-3">
+        <View className="flex-1">
+          <AppText variant="title" weight="700" className="text-[24px] leading-[28px]">
             Settings
           </AppText>
-          <AppText variant="caption" colorRole="secondary" className="mt-1.5 leading-4">
-            Preferences, alerts & device privacy
-          </AppText>
-        </View>
-        <View className="pt-1">
-          <Badge label="On-Device" tone="positive" />
         </View>
       </View>
 
