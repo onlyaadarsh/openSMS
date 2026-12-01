@@ -148,8 +148,7 @@ export default function MessagesScreen() {
         prev.receiveSms === p.receiveSms &&
         prev.sendSms === p.sendSms &&
         prev.readContacts === p.readContacts &&
-        prev.postNotifications === p.postNotifications &&
-        prev.notificationAccess === p.notificationAccess
+        prev.postNotifications === p.postNotifications
       ) {
         return prev;
       }

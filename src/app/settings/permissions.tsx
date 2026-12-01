@@ -22,7 +22,6 @@ import {
   type BridgePermissionState,
   getNativePermissionState,
   openAndroidAppNotificationSettings,
-  openAndroidNotificationAccessSettings,
   requestAndroidContactsPermission,
   requestAndroidSmsPermissions,
   requestDefaultSmsRole,
@@ -46,7 +45,6 @@ export default function PermissionsSettingsScreen() {
     sendSms: false,
     readContacts: false,
     postNotifications: false,
-    notificationAccess: false,
   });
   const [busy, setBusy] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
@@ -103,11 +101,6 @@ export default function PermissionsSettingsScreen() {
     if (!updated.postNotifications && updated.notificationNeverAskAgain) {
       await openAndroidAppNotificationSettings();
     }
-  };
-
-  const handleNotificationAccess = async () => {
-    Haptics.selectionAsync().catch(() => { });
-    await openAndroidNotificationAccessSettings();
   };
 
   const handleSyncPastSms = async () => {
@@ -292,40 +285,6 @@ export default function PermissionsSettingsScreen() {
             variant={perms.postNotifications ? 'secondary' : 'primary'}
             onPress={handlePostNotifications}
             disabled={!perms.nativeAvailable || perms.postNotifications}
-            fullWidth
-          />
-        </Card>
-
-        {/* 5. Other Apps' Notification Listener (Special App Access) */}
-        <Card padding="md" className="gap-3">
-          <View className="flex-row items-center gap-3">
-            <View className="h-9 w-9 items-center justify-center rounded-xl bg-elevated">
-              <BellRing size={18} color={theme.colors.textSecondary} />
-            </View>
-            <View className="flex-1">
-              <AppText variant="body" weight="600">
-                Payment App Alert Listener (Optional)
-              </AppText>
-              <AppText variant="caption" colorRole="secondary">
-                Optional Special Access to read GPay, PhonePe & Paytm alerts if no SMS arrives.
-                Android shows a Restricted/Sensitive warning because it reads notifications from
-                other apps — not needed for normal SMS alerts.
-              </AppText>
-            </View>
-            <Badge
-              label={perms.notificationAccess ? 'Active' : 'Off'}
-              tone={perms.notificationAccess ? 'positive' : 'neutral'}
-            />
-          </View>
-          <Button
-            label={
-              perms.notificationAccess
-                ? 'Alert Listener Active'
-                : 'Open Restricted Notification Access'
-            }
-            variant="secondary"
-            onPress={handleNotificationAccess}
-            disabled={!perms.nativeAvailable}
             fullWidth
           />
         </Card>

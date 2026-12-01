@@ -7,9 +7,8 @@ openSMS follows a modular, offline-first architecture designed for zero cloud de
 ## 1. End-to-End Data Pipeline
 
 ```text
-Incoming Bank SMS / App Notification
+Incoming Bank SMS / MMS
    ├── Live Android SMS: SmsBroadcastReceiver.kt (Telephony.Sms.Intents)
-   ├── Live App Notification: SpendNotificationListener.kt
    ├── Historical Backfill: AndroidIngestModule.getHistoricalSms(sinceTimestamp, limit)
    └── Standard Android Outbound: SmsManager / content://sms/sent & MMS PDU helper
            │
@@ -58,9 +57,8 @@ Incoming Bank SMS / App Notification
 
 Local Android-only Expo Module autolinked under package `dev.opensms.ingest` (`AndroidIngest`):
 
-- **`AndroidIngestModule.kt`:** Exposes `isNotificationAccessEnabled`, `openNotificationAccessSettings`, `getHistoricalSms(sinceTimestamp, limit)`, `drainPendingQueue`, `onIncomingMessage` events, and houses `IngestPendingQueue`.
+- **`AndroidIngestModule.kt`:** Exposes `getHistoricalSms(sinceTimestamp, limit)`, `drainPendingQueue`, `onIncomingMessage` events, and houses `IngestPendingQueue`.
 - **`SmsBroadcastReceiver.kt`:** Captures `android.provider.Telephony.SMS_RECEIVED`, concatenates multipart SMS per originating address, and dispatches to `IngestPendingQueue`.
-- **`SpendNotificationListener.kt`:** Listens to posted status bar notifications from whitelisted UPI/banking apps (GPay, PhonePe, Paytm, BHIM, CRED, Amazon Pay, HDFC, ICICI, SBI, Axis, Kotak) and financial SMS alerts in Google/Samsung Messages while ignoring ongoing/group-summary notifications.
 - **`IngestPendingQueue`:** Emits `onIncomingMessage` directly when React Native is active; otherwise queues up to 300 payloads locally in `SharedPreferences` (`android_ingest_pending_queue`) so messages arriving while the app is closed are drained on next startup or resume.
 - **`src/services/ingestionService.ts`:** Wraps `requireNativeModule('AndroidIngest')` with a safe runtime guard so the app runs cleanly in Expo Go, iOS, or Web when native Android binaries aren't present.
 

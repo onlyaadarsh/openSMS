@@ -42,7 +42,6 @@ export interface BridgePermissionState {
   sendSms: boolean;
   readContacts: boolean;
   postNotifications: boolean;
-  notificationAccess: boolean;
   neverAskAgain?: boolean;
   notificationNeverAskAgain?: boolean;
 }
@@ -98,32 +97,11 @@ export function isNativeBridgeAvailable(): boolean {
 }
 
 export function normalizeNativePayload(payload: NativeIncomingMessagePayload): RawInputMessage {
-  if (payload.source === 'notification') {
-    const title = (payload.title ?? payload.sender ?? '').trim();
-    const text = (payload.text ?? payload.body ?? '').trim();
-    const combinedBody =
-      title && text && !text.toLowerCase().includes(title.toLowerCase())
-        ? `${title}: ${text}`
-        : text || title;
-
-    return {
-      source: 'notification',
-      sender: title || payload.packageName || 'Alert',
-      body: combinedBody,
-      receivedAt: payload.postTime ?? payload.receivedAt ?? Date.now(),
-      packageName: payload.packageName ?? undefined,
-      direction: payload.direction ?? 'inbound',
-      isRead: payload.isRead ?? false,
-      deliveryStatus: payload.deliveryStatus ?? 'received',
-    };
-  }
-
   return {
-    source: payload.source === 'mms' ? 'mms' : 'sms',
+    source: payload.source,
     sender: (payload.originatingAddress ?? payload.sender ?? 'SMS').trim(),
     body: (payload.messageBody ?? payload.body ?? '').trim(),
     receivedAt: payload.timestampMillis ?? payload.receivedAt ?? Date.now(),
-    packageName: undefined,
     direction: payload.direction ?? 'inbound',
     isRead: payload.isRead ?? false,
     deliveryStatus: payload.deliveryStatus ?? 'received',
@@ -150,7 +128,6 @@ export async function getNativePermissionState(): Promise<BridgePermissionState>
       sendSms: false,
       readContacts: false,
       postNotifications: false,
-      notificationAccess: false,
     };
   }
 
@@ -160,7 +137,6 @@ export async function getNativePermissionState(): Promise<BridgePermissionState>
   let readContacts = false;
   let postNotifications = !isAndroidApi33Plus();
   let defaultSmsApp = false;
-  let notificationAccess = false;
 
   try {
     [readSms, receiveSms, sendSms, readContacts] = await Promise.all([
@@ -189,12 +165,6 @@ export async function getNativePermissionState(): Promise<BridgePermissionState>
     defaultSmsApp = false;
   }
 
-  try {
-    notificationAccess = Boolean(mod.isNotificationAccessEnabled());
-  } catch {
-    notificationAccess = false;
-  }
-
   return {
     nativeAvailable: true,
     defaultSmsApp,
@@ -203,7 +173,6 @@ export async function getNativePermissionState(): Promise<BridgePermissionState>
     sendSms,
     readContacts,
     postNotifications,
-    notificationAccess,
   };
 }
 
@@ -312,19 +281,6 @@ export async function openAndroidAppNotificationSettings(): Promise<boolean> {
   }
 }
 
-export async function openAndroidNotificationAccessSettings(): Promise<boolean> {
-  const mod = getAndroidIngestModule();
-  if (!mod) {
-    return false;
-  }
-  try {
-    mod.openNotificationAccessSettings();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function runPipelineBatch(
   messages: RawInputMessage[],
   onProgress?: (processed: number, total: number) => void,
@@ -390,7 +346,9 @@ export async function drainPendingQueue(): Promise<BatchIngestSummary> {
     if (!pending || pending.length === 0) {
       return { ...EMPTY_SUMMARY };
     }
-    const normalized = pending.map(normalizeNativePayload);
+    const normalized = pending
+      .filter((payload) => payload.source === 'sms' || payload.source === 'mms')
+      .map(normalizeNativePayload);
     return serializeIngestion(() => runPipelineBatch(normalized));
   } catch {
     return { ...EMPTY_SUMMARY };

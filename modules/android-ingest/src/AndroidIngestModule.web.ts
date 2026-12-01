@@ -18,19 +18,11 @@ class AndroidIngestWebModule extends NativeModule<AndroidIngestModuleEvents> {
     return false;
   }
 
-  isNotificationAccessEnabled(): boolean {
-    return false;
-  }
-
   canPostNotifications(): boolean {
     return false;
   }
 
   openAppNotificationSettings(): void {
-    // No-op on web.
-  }
-
-  openNotificationAccessSettings(): void {
     // No-op on web.
   }
 
