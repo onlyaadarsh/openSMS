@@ -52,7 +52,6 @@ export default function OnboardingScreen() {
     sendSms: false,
     readContacts: false,
     postNotifications: false,
-    notificationAccess: false,
   });
 
   const hasAutoPromptedStep2Ref = useRef(false);

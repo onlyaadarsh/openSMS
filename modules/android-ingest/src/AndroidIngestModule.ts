@@ -16,10 +16,8 @@ import type {
 export declare class AndroidIngestNativeModule extends NativeModule<AndroidIngestModuleEvents> {
   isDefaultSmsApp(): boolean;
   requestDefaultSmsRole(): Promise<boolean>;
-  isNotificationAccessEnabled(): boolean;
   canPostNotifications(): boolean;
   openAppNotificationSettings(): void;
-  openNotificationAccessSettings(): void;
   getHistoricalSms(
     sinceTimestamp?: number,
     limit?: number

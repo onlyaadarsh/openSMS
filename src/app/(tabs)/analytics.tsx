@@ -140,8 +140,8 @@ export default function AnalyticsScreen() {
           <Card elevated padding="lg" className="gap-3">
             <AppText variant="subtitle">No financial alerts detected yet</AppText>
             <AppText variant="body" colorRole="secondary">
-              Grant SMS or Notification Access in Settings to automatically track UPI debits, bank
-              alerts, and card bills on-device.
+              Grant SMS permissions in Settings to automatically track bank alerts and card bills
+              on-device.
             </AppText>
             <Button
               label="Manage Sync & Permissions"

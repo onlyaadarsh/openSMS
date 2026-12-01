@@ -1,15 +1,15 @@
 # openSMS
 
-**Privacy-first, 100% on-device, open-source Android spend analytics and smart SMS/notification triage.**
+**Privacy-first, 100% on-device, open-source Android spend analytics and smart SMS triage.**
 
-openSMS parses banking SMS (`READ_SMS` / `RECEIVE_SMS`) and UPI/bank app notifications (`NotificationListenerService`) locally into SQLite using Drizzle ORM—with **zero cloud sync, zero analytics SDKs, and zero ads**.
+openSMS parses banking SMS (`READ_SMS` / `RECEIVE_SMS`) locally into SQLite using Drizzle ORM. It does not read notifications from other apps—with **zero cloud sync, zero analytics SDKs, and zero ads**.
 
 ---
 
 ## Key Features
 
 - **100% Offline Privacy Architecture**
-  - All financial SMS, notifications, accounts, rules, and transactions live strictly inside the local `spend_analytics.db` SQLite database (`expo-sqlite`).
+  - Financial SMS, accounts, rules, and transactions live strictly inside the local `spend_analytics.db` SQLite database (`expo-sqlite`).
   - `android:allowBackup="false"` enforced via [plugins/withAndroidPrivacy.js](./plugins/withAndroidPrivacy.js) so Android Auto Backup never uploads local financial records.
   - Play Store–compliant 3-step **Onboarding** (`src/app/onboarding.tsx`) with built-in **Prominent Disclosure** before requesting Default SMS, Contacts, or Notification Listener access.
 - **Messages (`src/app/(tabs)/index.tsx`) & Chat Threads (`src/app/chat/[address].tsx`, `src/app/compose.tsx`)**
@@ -23,7 +23,7 @@ openSMS parses banking SMS (`READ_SMS` / `RECEIVE_SMS`) and UPI/bank app notific
   - Dedicated screens for **Appearance & Theme** (`/settings/theme`), **Budgets** (`/settings/budgets`), **Permissions & Default SMS** (`/settings/permissions`), and **Data & Privacy** (`/settings/privacy`).
 - **Modular Indian Bank & UPI Engine + Deduplicator (`src/parser/`)**
   - Plugin parsers for **HDFC**, **ICICI**, **SBI**, **Axis**, **Kotak**, and **UPI/Generic** (Google Pay, PhonePe, Paytm, BHIM, CRED, Amazon Pay).
-  - Prevents double-counting when both a UPI notification and a bank SMS arrive for the same payment (`±120s` window + `referenceId`/UTR matching) while enriching missing account/reference metadata.
+  - Prevents double-counting duplicate bank SMS alerts for the same payment (`±120s` window + `referenceId`/UTR matching) while enriching missing account/reference metadata.
 
 ---
 
@@ -59,11 +59,10 @@ openSMS/
 │   └── android-ingest/               # Local Kotlin Android Expo Module
 │       ├── expo-module.config.json
 │       └── android/src/main/
-│           ├── AndroidManifest.xml   # READ_SMS, RECEIVE_SMS, SmsBroadcastReceiver, SpendNotificationListener
+│           ├── AndroidManifest.xml   # SMS permissions, SmsBroadcastReceiver, default SMS components
 │           └── java/dev/opensms/ingest/
 │               ├── AndroidIngestModule.kt
 │               ├── SmsBroadcastReceiver.kt
-│               └── SpendNotificationListener.kt
 ├── docs/                             # Detailed setup, architecture, and contributor docs
 │   ├── ANDROID_BUILD_GUIDE.md
 │   ├── ARCHITECTURE.md
@@ -105,7 +104,7 @@ npm test
 
 ### 3. Run Locally on Android (Emulator or Physical Device)
 
-Because `modules/android-ingest` contains custom Kotlin code (`SmsBroadcastReceiver`, `SpendNotificationListener`, and `content://sms/inbox` reader), use a **Development Build** rather than Expo Go for native SMS/Notification testing:
+Because `modules/android-ingest` contains custom Kotlin code (`SmsBroadcastReceiver` and the `content://sms/inbox` reader), use a **Development Build** rather than Expo Go for native SMS testing:
 
 ```bash
 # Regenerate android/ project if needed
