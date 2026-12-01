@@ -1,55 +1,55 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import {
-  CheckSquare,
-  Mail,
-  MailOpen,
-  Pin,
-  PinOff,
-  Search,
-  Star,
-  Trash2,
-  X
+    CheckSquare,
+    Mail,
+    MailOpen,
+    Pin,
+    PinOff,
+    Search,
+    Star,
+    Trash2,
+    X
 } from 'lucide-react-native';
 
 import {
-  useCallback,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useState,
-  useTransition
+    useCallback,
+    useDeferredValue,
+    useEffect,
+    useMemo,
+    useState,
+    useTransition
 } from 'react';
 
 import {
-  Alert,
-  AppState,
-  FlatList,
-  Pressable,
-  TextInput,
-  View
+    Alert,
+    AppState,
+    FlatList,
+    Pressable,
+    TextInput,
+    View
 } from 'react-native';
 
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText, Sheet, SyncProgressOverlay } from '@/components';
 import {
-  markThreadsUnread,
-  prefetchChatThread,
-  setMessagesStarred,
-  useLiveConversationThreads,
-  useLiveFavoriteMessages
+    markThreadsUnread,
+    prefetchChatThread,
+    setMessagesStarred,
+    useLiveConversationThreads,
+    useLiveFavoriteMessages
 } from '@/db';
 
 import {
-  type BridgePermissionState,
-  deleteThreadsEverywhere,
-  drainPendingQueue,
-  getNativePermissionState,
-  markConversationRead,
-  resolveContactDisplayName,
-  runHistoricalBackfill,
-  useContactDirectory,
+    type BridgePermissionState,
+    deleteThreadsEverywhere,
+    drainPendingQueue,
+    getNativePermissionState,
+    markConversationRead,
+    resolveContactDisplayName,
+    runHistoricalBackfill,
+    useContactDirectory,
 } from '@/services';
 
 import { FilterChipStrip } from '@/components/filter/FilterChipStrip';

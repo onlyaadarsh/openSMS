@@ -12,7 +12,7 @@
       "supportsTablet": true
     },
     "android": {
-      "package": "dev.opensms.app",
+      "package": "com.billionlogic.opensms",
       "permissions": [
         "android.permission.READ_SMS",
         "android.permission.RECEIVE_SMS",
