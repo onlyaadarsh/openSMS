@@ -98,5 +98,3 @@ desktop.ini
 *.swp
 *.swo
 *~
-
-/drizzle/*.sql
