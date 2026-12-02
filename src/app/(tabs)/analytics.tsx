@@ -1,40 +1,40 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import {
-  ArrowDownLeft,
-  ArrowLeftRight,
-  ChevronRight,
-  TrendingDown,
-  TrendingUp,
+    ArrowDownLeft,
+    ArrowLeftRight,
+    ChevronRight,
+    TrendingDown,
+    TrendingUp,
 } from 'lucide-react-native';
 import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
-  AppText,
-  Badge,
-  Button,
-  Card,
-  CategoryIcon,
-  SpendTrendChart,
-  TransactionDetailSheet,
-  TransactionRow,
+    AppText,
+    Badge,
+    Button,
+    Card,
+    CategoryIcon,
+    SpendTrendChart,
+    TransactionDetailSheet,
+    TransactionRow,
 } from '@/components';
 
-import {
-  resolveSelfTransferStatus,
-  type TransactionDetailItem,
-  useLiveDashboardData,
-} from '@/db';
 import { appConfig } from '@/config';
+import {
+    resolveSelfTransferStatus,
+    type TransactionDetailItem,
+    useLiveDashboardData,
+} from '@/db';
 
 import {
-  ACCOUNTS_STRIP_STYLE,
-  ANALYTICS_SCROLL_STYLE, HERO_AMOUNT_STYLE,
-  HERO_BUDGET_TEXT_STYLE, HERO_CHIP_STYLE,
-  HERO_CHIP_TEXT_STYLE,
-  HERO_LABEL_STYLE, HERO_TRACK_STYLE, MONTHS, WEEKDAYS
+    ACCOUNTS_STRIP_STYLE,
+    ANALYTICS_SCROLL_STYLE, HERO_AMOUNT_STYLE,
+    HERO_BUDGET_TEXT_STYLE, HERO_CHIP_STYLE,
+    HERO_CHIP_TEXT_STYLE,
+    HERO_LABEL_STYLE, HERO_TRACK_STYLE, MONTHS, WEEKDAYS
 } from '@/shared/constants';
 
 import { useAppStore, useFilterStore } from '@/store';
