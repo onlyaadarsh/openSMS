@@ -5,6 +5,7 @@ import { Modal, Pressable, ScrollView, View } from 'react-native';
 
 import type { TransactionDetailItem } from '@/db/queries';
 import { useLiveCalendarMonthTransactions } from '@/db/useLiveAnalytics';
+import { WEEKDAY_INITIALS } from '@/shared/constants';
 import { useTheme } from '@/theme';
 import { formatCurrency } from '@/utils/currency';
 import { formatMonthYear } from '@/utils/date';
@@ -17,8 +18,6 @@ interface CalendarSpendModalProps {
   onSelectTransaction: (txn: TransactionDetailItem) => void;
   onClose: () => void;
 }
-
-const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
 export function CalendarSpendModal({
   visible,
@@ -109,7 +108,7 @@ export function CalendarSpendModal({
 
           {/* Weekday Row */}
           <View className="mt-4 flex-row">
-            {WEEKDAYS.map((w, idx) => (
+            {WEEKDAY_INITIALS.map((w, idx) => (
               <View key={idx} className="flex-1 items-center py-1">
                 <AppText variant="label" colorRole="muted">
                   {w}

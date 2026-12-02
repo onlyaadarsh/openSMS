@@ -1,5 +1,5 @@
 import { ChatThreadMessageItem } from "@/db";
-import { TIME_META_TEXT_STYLE } from "@/shared/constants/message.constant";
+import { TIME_META_TEXT_STYLE } from "@/shared/constants";
 import { Check, Copy, Star } from "lucide-react-native";
 import { memo } from "react";
 import { Image, Pressable, View } from "react-native";

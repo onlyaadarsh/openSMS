@@ -11,6 +11,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components';
 import { appConfig } from '@/config';
+import { DASHBOARD_PREFETCH_DELAY_MS } from '@/shared/constants';
 import {
     CURRENT_PARSER_MIGRATION_VERSION,
     ensureBaseSeeds,
@@ -156,7 +157,7 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
 
     const warmTimer = setTimeout(() => {
       prefetchDashboardSummary().catch(() => { });
-    }, 250);
+    }, DASHBOARD_PREFETCH_DELAY_MS);
 
     syncPendingNativeEvents()
       .then((res) => {

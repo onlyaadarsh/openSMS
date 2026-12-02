@@ -23,6 +23,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText, Badge, Button, Card } from '@/components';
+import { ALERT_DATE_FORMATTER } from '@/shared/constants';
 import {
   deleteEmergencyAlerts,
   type EmergencyAlertItem,
@@ -49,14 +50,6 @@ function severityBadgeProps(severity: EmergencyAlertSeverity): {
       return { label: 'Gov Broadcast', tone: 'accent' };
   }
 }
-
-const ALERT_DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-});
 
 function formatAlertDateTime(ms: number): string {
   return ALERT_DATE_FORMATTER.format(ms);

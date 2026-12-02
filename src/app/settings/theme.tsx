@@ -5,20 +5,13 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText, Card } from '@/components';
+import { THEME_MODES } from '@/shared/constants';
 import {
   ACCENT_PALETTES,
   type AccentPaletteId,
-  type ThemeMode,
   useTheme,
 } from '@/theme';
 import { navigateBackSafe } from '@/utils/navigation';
-
-const THEME_MODES: Array<{ id: ThemeMode; label: string }> = [
-  { id: 'light', label: 'Light' },
-  { id: 'dark', label: 'Dark' },
-  { id: 'amoled', label: 'AMOLED' },
-  { id: 'system', label: 'System' },
-];
 
 export default function ThemeSettingsScreen() {
   const { theme, mode, accentId, setMode, setAccentId } = useTheme();
