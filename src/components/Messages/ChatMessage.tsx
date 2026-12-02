@@ -1,8 +1,10 @@
 import { ChatThreadMessageItem } from "@/db";
 import { TIME_META_TEXT_STYLE } from "@/shared/constants";
+import { splitMessageLinks } from "@/utils/messageLinks";
 import { Check, Copy, Star } from "lucide-react-native";
 import { memo } from "react";
-import { Image, Pressable, View } from "react-native";
+import { Alert, Image, Linking, Pressable, Text, View } from "react-native";
+import { useTheme } from "@/theme";
 import { AppText } from "../ui";
 
 interface ChatMessageBubbleProps {
@@ -32,10 +34,30 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
     onToggleSelect,
     onLongPressMessage,
 }: ChatMessageBubbleProps) {
+    const { theme } = useTheme();
     const isOutbound = item.direction === 'outbound';
     const isFailed = item.deliveryStatus === 'failed';
     const isSending = item.deliveryStatus === 'sending';
     const isDelivered = item.deliveryStatus === 'delivered';
+    const messageSegments = item.body ? splitMessageLinks(item.body) : [];
+    const linkColor =
+        isOutbound && !isFailed
+            ? theme.isDark
+                ? '#173E8A'
+                : '#BFDBFE'
+            : theme.isDark
+              ? '#60A5FA'
+              : '#2563EB';
+
+    const openMessageLink = (url: string) => {
+        Linking.openURL(url).catch((error: unknown) => {
+            console.error('[ChatMessage] Failed to open message link', error);
+            Alert.alert(
+                'Unable to open link',
+                'Check that you have a browser installed and try again.'
+            );
+        });
+    };
 
     return (
         <Pressable
@@ -75,7 +97,31 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
                                 isOutbound ? (isFailed ? 'negative' : 'onPrimary') : 'primary'
                             }
                             className="leading-[20px]">
-                            {item.body}
+                            {messageSegments.map((segment, index) => {
+                                const href = segment.href;
+                                return (
+                                    <Text
+                                        key={`message-segment-${index}`}
+                                        onPress={
+                                            href && !selectMode
+                                                ? () => openMessageLink(href)
+                                                : undefined
+                                        }
+                                        accessibilityRole={href && !selectMode ? 'link' : undefined}
+                                        suppressHighlighting
+                                        style={
+                                            href && !selectMode
+                                                ? {
+                                                      color: linkColor,
+                                                      fontWeight: '600',
+                                                      textDecorationLine: 'underline',
+                                                  }
+                                                : undefined
+                                        }>
+                                        {segment.text}
+                                    </Text>
+                                );
+                            })}
                         </AppText>
                     ) : null}
 

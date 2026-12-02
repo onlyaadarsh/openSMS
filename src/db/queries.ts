@@ -881,7 +881,6 @@ export interface DashboardSummary {
   dailyTrend: DailySpendPoint[];
   topCategories: CategoryBreakdownItem[];
   recentTransactions: TransactionDetailItem[];
-  accounts: AccountRow[];
 }
 
 export interface MonthlySpendTotals {
@@ -1013,27 +1012,25 @@ export async function getDashboardSummary(now = Date.now()): Promise<DashboardSu
   const trendDays = appConfig.analytics.dashboardTrendDays;
   const todayStart = startOfDayMs(now);
 
-  const [totals, topCategories, recentTransactions, allCats, allAccounts, trendDebits] =
-    await Promise.all([
-      getMonthlySpendTotals(now),
-      getCategoryBreakdown(now),
-      getRecentTransactions(appConfig.db.recentTransactionsLimit),
-      db.select().from(categories),
-      db.select().from(accounts).orderBy(desc(accounts.updatedAt)),
-      db
-        .select({
-          amount: transactions.amount,
-          timestamp: transactions.timestamp,
-          isExcluded: transactions.isExcluded,
-        })
-        .from(transactions)
-        .where(
-          and(
-            eq(transactions.type, 'debit'),
-            gte(transactions.timestamp, daysAgoMs(trendDays - 1, todayStart))
-          )
-        ),
-    ]);
+  const [totals, topCategories, recentTransactions, allCats, trendDebits] = await Promise.all([
+    getMonthlySpendTotals(now),
+    getCategoryBreakdown(now),
+    getRecentTransactions(appConfig.db.recentTransactionsLimit),
+    db.select().from(categories),
+    db
+      .select({
+        amount: transactions.amount,
+        timestamp: transactions.timestamp,
+        isExcluded: transactions.isExcluded,
+      })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.type, 'debit'),
+          gte(transactions.timestamp, daysAgoMs(trendDays - 1, todayStart))
+        )
+      ),
+  ]);
 
   const dayBuckets = new Map<number, number>();
   for (let i = trendDays - 1; i >= 0; i--) {
@@ -1073,7 +1070,6 @@ export async function getDashboardSummary(now = Date.now()): Promise<DashboardSu
     dailyTrend,
     topCategories,
     recentTransactions,
-    accounts: allAccounts,
   };
 }
 

@@ -30,7 +30,6 @@ import {
 } from '@/db';
 
 import {
-    ACCOUNTS_STRIP_STYLE,
     ANALYTICS_SCROLL_STYLE, HERO_AMOUNT_STYLE,
     HERO_BUDGET_TEXT_STYLE, HERO_CHIP_STYLE,
     HERO_CHIP_TEXT_STYLE,
@@ -90,15 +89,13 @@ export default function AnalyticsScreen() {
     summary.isLoading ||
     (isBackgroundSyncing &&
       summary.transactionCount === 0 &&
-      summary.recentTransactions.length === 0 &&
-      summary.accounts.length === 0);
+      summary.recentTransactions.length === 0);
 
   const hasAnyFinancialData =
     summary.transactionCount > 0 ||
     summary.monthSpend > 0 ||
     summary.monthIncome > 0 ||
-    summary.recentTransactions.length > 0 ||
-    summary.accounts.length > 0;
+    summary.recentTransactions.length > 0;
 
   const suspectedList = summary.suspectedSelfTransfers ?? [];
   const topSuspected = suspectedList[0] ?? null;
@@ -438,30 +435,6 @@ export default function AnalyticsScreen() {
                 ))}
               </View>
             </Card>
-          ) : null}
-
-          {/* Synced Accounts Balance Strip */}
-          {summary.accounts.length > 0 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={ACCOUNTS_STRIP_STYLE}>
-              {summary.accounts.map((acct) => (
-                <Card key={acct.id} padding="md" className="w-[154px]">
-                  <AppText variant="caption" colorRole="secondary" numberOfLines={1}>
-                    {acct.bankName}
-                  </AppText>
-                  <AppText variant="caption" colorRole="muted" tabular>
-                    {acct.type === 'credit_card' ? 'Card' : 'A/C'} ••{acct.last4Digits}
-                  </AppText>
-                  <AppText variant="subtitle" tabular className="mt-2">
-                    {acct.currentBalance !== null
-                      ? formatCurrency(acct.currentBalance, { decimals: 0 })
-                      : 'Synced'}
-                  </AppText>
-                </Card>
-              ))}
-            </ScrollView>
           ) : null}
 
           {/* Recent Transactions (Last 5) */}

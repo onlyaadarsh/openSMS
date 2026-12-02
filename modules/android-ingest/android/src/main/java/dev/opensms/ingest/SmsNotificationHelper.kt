@@ -154,6 +154,41 @@ internal object SmsNotificationHelper {
 
   private fun notificationTag(address: String): String = "sms:${threadKey(address)}"
 
+  private fun createChatPendingIntent(
+    appCtx: Context,
+    address: String,
+    requestCode: Int
+  ): PendingIntent {
+    val deepLink = Uri.Builder()
+      .scheme("opensms")
+      .authority("chat")
+      .appendPath(address.ifBlank { "SMS" })
+      .build()
+
+    val openIntent = Intent(Intent.ACTION_VIEW, deepLink).apply {
+      setPackage(appCtx.packageName)
+      addFlags(
+        Intent.FLAG_ACTIVITY_NEW_TASK or
+          Intent.FLAG_ACTIVITY_CLEAR_TOP or
+          Intent.FLAG_ACTIVITY_SINGLE_TOP
+      )
+    }
+
+    val fallbackIntent = appCtx.packageManager.getLaunchIntentForPackage(appCtx.packageName)
+    val targetIntent = if (openIntent.resolveActivity(appCtx.packageManager) != null) {
+      openIntent
+    } else {
+      fallbackIntent ?: openIntent
+    }
+
+    return PendingIntent.getActivity(
+      appCtx,
+      requestCode,
+      targetIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+  }
+
   private fun resolveSenderDisplayName(context: Context, address: String): String {
     if (address.isBlank()) return "SMS"
     if (!address.any { it.isDigit() }) return address
@@ -224,34 +259,7 @@ internal object SmsNotificationHelper {
         resolveSenderDisplayName(appCtx, address)
       }
 
-      val deepLink = Uri.Builder()
-        .scheme("opensms")
-        .authority("chat")
-        .appendPath(address.ifBlank { "SMS" })
-        .build()
-
-      val openIntent = Intent(Intent.ACTION_VIEW, deepLink).apply {
-        setPackage(appCtx.packageName)
-        addFlags(
-          Intent.FLAG_ACTIVITY_NEW_TASK or
-            Intent.FLAG_ACTIVITY_CLEAR_TOP or
-            Intent.FLAG_ACTIVITY_SINGLE_TOP
-        )
-      }
-
-      val fallbackIntent = appCtx.packageManager.getLaunchIntentForPackage(appCtx.packageName)
-      val targetIntent = if (openIntent.resolveActivity(appCtx.packageManager) != null) {
-        openIntent
-      } else {
-        fallbackIntent ?: openIntent
-      }
-
-      val pendingIntent = PendingIntent.getActivity(
-        appCtx,
-        notifId,
-        targetIntent,
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-      )
+      val pendingIntent = createChatPendingIntent(appCtx, address, notifId)
 
       val previewText = body.trim().ifEmpty { if (isMms) "New multimedia message" else "New message" }
 
@@ -285,7 +293,7 @@ internal object SmsNotificationHelper {
       manager.notify(tag, notifId, builder.build())
 
       if (prefs.groupNotifications) {
-        postOrUpdateGroupSummary(appCtx, manager, prefs, displayName, previewText)
+        postOrUpdateGroupSummary(appCtx, manager, prefs, address, displayName, previewText)
       } else {
         manager.cancel(SUMMARY_TAG, SUMMARY_ID)
       }
@@ -300,18 +308,12 @@ internal object SmsNotificationHelper {
     appCtx: Context,
     manager: NotificationManagerCompat,
     prefs: NotificationPrefsState,
+    latestAddress: String,
     latestSender: String,
     latestBody: String
   ) {
     try {
-      val launchIntent = appCtx.packageManager.getLaunchIntentForPackage(appCtx.packageName)
-        ?: Intent(Intent.ACTION_MAIN).apply { setPackage(appCtx.packageName) }
-      val summaryPendingIntent = PendingIntent.getActivity(
-        appCtx,
-        SUMMARY_ID,
-        launchIntent,
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-      )
+      val summaryPendingIntent = createChatPendingIntent(appCtx, latestAddress, SUMMARY_ID)
 
       val activeChildren = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
         val sysManager = appCtx.getSystemService(NotificationManager::class.java)

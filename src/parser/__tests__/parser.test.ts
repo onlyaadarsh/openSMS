@@ -284,6 +284,46 @@ describe('Bank & UPI Parser Registry (15+ realistic Indian SMS & UPI samples)', 
     const transferCat = cats.find((c) => c.name === 'Transfer')!;
     expect(catId).toBe(transferCat.id);
   });
+
+  it('treats a completed mobile recharge as a Bills debit even when the SMS says credited', () => {
+    const body =
+      'Jio mobile recharge of Rs.349.00 was successful. The amount has been credited to your prepaid number.';
+    const result = parseMessage({
+      source: 'sms',
+      sender: 'VM-JIO',
+      body,
+      receivedAt: NOW,
+    });
+
+    expect(result.bucket).toBe('transaction');
+    expect(result.transaction).toMatchObject({
+      amount: 349,
+      type: 'debit',
+      merchant: 'Jio Recharge',
+    });
+
+    const categories = DEFAULT_CATEGORIES.map((category, index) => ({
+      id: index + 1,
+      name: category.name,
+    }));
+    expect(
+      resolveCategoryId(
+        result.transaction!.merchant,
+        body,
+        result.transaction!.type,
+        [],
+        categories
+      )
+    ).toBe(categories.find((category) => category.name === 'Bills')!.id);
+
+    const refund = parseMessage({
+      source: 'sms',
+      sender: 'VM-JIO',
+      body: 'Refund of Rs.349 for Jio mobile recharge was credited back to your account.',
+      receivedAt: NOW,
+    });
+    expect(refund.transaction).toMatchObject({ amount: 349, type: 'credit' });
+  });
 });
 
 describe('Smart Triage Classifier', () => {

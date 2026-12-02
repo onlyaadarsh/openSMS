@@ -36,7 +36,9 @@ export const CATEGORIES_CONFIG = {
       'dmart', 'apple store', 'supermarket', 'pay later', 'axio pay later',
     ],
     Bills: [
-      'credit card payment', 'cred club', 'dreamplug', 'credpay', 'cred bill', 'bharti airt',
+      'mobile recharge', 'prepaid recharge', 'phone recharge', 'airtime recharge',
+      'mobile top up', 'prepaid top up', 'credit card payment', 'cred club', 'dreamplug',
+      'credpay', 'cred bill', 'bharti airt',
       'airtel', 'jio', 'vodafone', 'vi prepaid', 'bsnl', 'act fibernet', 'hathway', 'bescom',
       'tata power', 'adani electricity', 'mahavitaran', 'piped gas', 'indane', 'hp gas',
       'bharat gas', 'electricity', 'broadband', 'rent', 'nobroker', 'water bill',
