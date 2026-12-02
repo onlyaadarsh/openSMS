@@ -9,7 +9,7 @@ import {
   extractGenericMerchant,
   extractPrimaryAmount,
   extractReferenceId,
-  FALLBACK_MERCHANT,
+  getFallbackMerchant,
 } from '../utils';
 
 const PACKAGE_TO_BANK: Record<string, string> = {
@@ -91,7 +91,7 @@ export const upiGenericParser: BankParser = {
     if (ccReceiptMerchant) {
       merchant = ccReceiptMerchant;
     } else if (/\bupdate\s+from\s+cred\s+wallet\b/i.test(msg.body)) {
-      merchant = type === 'credit' ? 'CRED Wallet' : FALLBACK_MERCHANT;
+      merchant = type === 'credit' ? 'CRED Wallet' : getFallbackMerchant();
     } else if (/\blendenclub\b/i.test(msg.body) && type === 'credit') {
       merchant = 'LenDenClub';
     } else {

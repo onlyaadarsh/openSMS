@@ -28,6 +28,7 @@ import {
   sendConversationMessage,
   useContactDirectory,
 } from '@/services';
+import { appConfig } from '@/config';
 import { useAppStore } from '@/store';
 import { useTheme } from '@/theme';
 import { useAndroidKeyboardHeight } from '@/utils/keyboard';
@@ -76,7 +77,7 @@ export default function ComposeScreen() {
       .filter(
         (c) => c.name.toLowerCase().includes(q) || c.phoneNumber.toLowerCase().includes(q)
       )
-      .slice(0, 60);
+      .slice(0, appConfig.ui.composeContactSearchLimit);
   }, [contacts, query, contactsOpen]);
 
   const drawerContacts = useMemo(() => {

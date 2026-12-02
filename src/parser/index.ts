@@ -1,5 +1,6 @@
 import { BANK_PARSERS } from './banks';
 import { classifyMessage } from './classifier';
+import { getParserRules } from './configRules';
 import type { ParseResult, RawInputMessage } from './types';
 
 export * from './banks';
@@ -9,10 +10,6 @@ export * from './deduplicator';
 export * from './selfTransfer';
 export * from './types';
 export * from './utils';
-
-const COMMERCIAL_HEADER_RE = /^[A-Z]{2}-[A-Z0-9]{3,}(?:-[PSTG])?$/i;
-const COMMERCIAL_BODY_RE =
-  /\b(offer|discount|cashback|sale|deal|recharge|plan|pack|coupon|voucher|promo|shop|order|click|unsubscribe|stop\s+to\s+opt|bit\.ly\/|tinyurl\.com|https?:\/\/)\b/i;
 
 /**
  * Classifies and extracts structured financial entities from any SMS, MMS, or notification.
@@ -51,7 +48,8 @@ export function parseMessage(msg: RawInputMessage): ParseResult {
   }
 
   // 3. Separate commercial marketing alerts from personal SMS/MMS chats
-  if (COMMERCIAL_HEADER_RE.test(normalized.sender) && COMMERCIAL_BODY_RE.test(normalized.body)) {
+  const parserRules = getParserRules();
+  if (parserRules.commercialHeader.test(normalized.sender) && parserRules.commercialBody.test(normalized.body)) {
     return {
       bucket: 'promo',
       reason: 'Matched commercial promotional header and marketing cues',

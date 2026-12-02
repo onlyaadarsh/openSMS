@@ -10,20 +10,21 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components';
+import { appConfig } from '@/config';
 import {
-  CURRENT_PARSER_MIGRATION_VERSION,
-  ensureBaseSeeds,
-  initDatabase,
-  type OpenSmsDatabase,
-  prefetchDashboardSummary,
-  runParserReclassificationMigration,
+    CURRENT_PARSER_MIGRATION_VERSION,
+    ensureBaseSeeds,
+    initDatabase,
+    type OpenSmsDatabase,
+    prefetchDashboardSummary,
+    runParserReclassificationMigration,
 } from '@/db';
 import {
-  getNativePermissionState,
-  startBackgroundProgressiveSync,
-  startNativeIngestionListeners,
-  syncNativeNotificationPreferences,
-  syncPendingNativeEvents,
+    getNativePermissionState,
+    startBackgroundProgressiveSync,
+    startNativeIngestionListeners,
+    syncNativeNotificationPreferences,
+    syncPendingNativeEvents,
 } from '@/services';
 import { DEFAULT_NOTIFICATION_PREFERENCES, useAppStore, useThemeStore } from '@/store';
 import { useConfigStore } from '@/store/useConfigStore';
@@ -91,10 +92,13 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
     () => useAppStore.persist.hasHydrated() && useThemeStore.persist.hasHydrated()
   );
   const [dbReady, setDbReady] = useState(false);
-  const syncConfig = useConfigStore((s) => s.syncConfig);
+  const syncConfig = useConfigStore((state) => state.syncConfig);
+  const configHydrated = useConfigStore((state) => state.isHydrated);
 
   useEffect(() => {
-    syncConfig();
+    syncConfig().catch((configError) => {
+      console.error('[Config] Failed to load local configuration', configError);
+    });
   }, [syncConfig]);
 
   useEffect(() => {
@@ -113,7 +117,7 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
   }, []);
 
   useEffect(() => {
-    if (!success || !hydrated) return;
+    if (!success || !hydrated || !configHydrated) return;
     let mounted = true;
     const migrateIfNeeded = async () => {
       await ensureBaseSeeds();
@@ -145,7 +149,7 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
     return () => {
       mounted = false;
     };
-  }, [success, hydrated, bumpDataVersion]);
+  }, [success, hydrated, configHydrated, bumpDataVersion]);
 
   useEffect(() => {
     if (!dbReady) return;
@@ -198,7 +202,7 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
     };
   }, [dbReady, bumpDataVersion, setLiveListenerActive]);
 
-  // If onboarding is finished and deep backfill hasn't run yet, sync 30d quickly then 180d in background
+  // If onboarding is finished and deep backfill hasn't run yet, sync the configured ranges.
   useEffect(() => {
     if (!dbReady || !hasCompletedOnboarding || hasRunInitialBackfill) return;
     let cancelled = false;
@@ -210,7 +214,7 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
             onDataUpdated: bumpDataVersion,
             onComplete: setInitialBackfillDone,
             onPhaseChange: setBackgroundSyncState,
-            deepDays: 180,
+            deepDays: appConfig.services.deepBackfillDays,
           }).catch(() => { });
         }
       })
@@ -228,9 +232,10 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
   ]);
 
   useEffect(() => {
-    if (!hydrated || !dbReady) return;
-    SplashScreen.hideAsync();
-  }, [hydrated, dbReady]);
+    if (hydrated && configHydrated && (dbReady || error)) {
+      SplashScreen.hideAsync().catch(() => { });
+    }
+  }, [hydrated, configHydrated, dbReady, error]);
 
   if (error) {
     return (

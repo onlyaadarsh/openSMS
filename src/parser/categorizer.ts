@@ -1,6 +1,12 @@
-import { DEFAULT_CATEGORY_KEYWORDS } from '@/shared/constants';
-import { getParserRules } from '../config/parser/parserRules';
+import { appConfig } from '@/config';
+import { CATEGORIES_CONFIG, type DefaultCategorySpec } from '../config/categories.config';
+import { getParserRules } from './configRules';
 import type { TransactionType } from './types';
+
+export type { DefaultCategorySpec } from '../config/categories.config';
+
+export const DEFAULT_CATEGORIES: DefaultCategorySpec[] = CATEGORIES_CONFIG.defaults;
+export const DEFAULT_CATEGORY_KEYWORDS = CATEGORIES_CONFIG.keywords;
 
 export interface CategoryRuleEntry {
   keyword: string;
@@ -23,8 +29,8 @@ export function resolveCategoryId(
   const haystack = `${merchant} ${rawBody}`.toLowerCase();
   const byName = new Map(categories.map((c) => [c.name.toLowerCase(), c.id]));
   const parserRules = getParserRules();
+  const defaultCategoryKeywords = appConfig.categories.keywords;
 
-  // 1. User-taught custom rules always take highest priority (longest match first)
   const customRules = rules
     .filter((r) => r.isCustom)
     .sort((a, b) => b.keyword.length - a.keyword.length);
@@ -36,32 +42,41 @@ export function resolveCategoryId(
     }
   }
 
-  // 2. Semantic transaction-type & banking-template rules (credit card bills, payroll salary, wallet/P2P transfers)
-  if (parserRules.creditCardBillRe.test(merchant) || parserRules.creditCardBillRe.test(haystack)) {
+  if (
+    parserRules.creditCardBill.test(merchant) ||
+    parserRules.creditCardBill.test(haystack)
+  ) {
     const billsId = byName.get('bills');
     if (billsId !== undefined) return billsId;
   }
 
-  if (parserRules.transferContextRe.test(merchant) || parserRules.transferContextRe.test(haystack)) {
+  if (
+    parserRules.transferContext.test(merchant) ||
+    parserRules.transferContext.test(haystack)
+  ) {
     const transferId = byName.get('transfer');
     if (transferId !== undefined) return transferId;
   }
 
   if (
     type === 'debit' &&
-    (parserRules.subscriptionBrandOrMandateRe.test(merchant) ||
-      parserRules.subscriptionBrandOrMandateRe.test(haystack))
+    (parserRules.subscriptionBrandOrMandate.test(merchant) ||
+      parserRules.subscriptionBrandOrMandate.test(haystack))
   ) {
     const subId = byName.get('subscriptions');
     if (subId !== undefined) return subId;
   }
 
-  if (type === 'credit' && (parserRules.salaryCreditRe.test(haystack) || parserRules.iciciPayrollCmsRe.test(haystack)) && !parserRules.loanPlccRe.test(haystack)) {
+  if (
+    type === 'credit' &&
+    (parserRules.salaryCredit.test(haystack) ||
+      parserRules.iciciPayrollCms.test(haystack)) &&
+    !parserRules.loanPlcc.test(haystack)
+  ) {
     const salaryId = byName.get('salary');
     if (salaryId !== undefined) return salaryId;
   }
 
-  // 3. Built-in / synced merchant keyword rules (prefer merchant name match first so refunds match the store, e.g. Zomato/Blinkit)
   const defaultRules = rules
     .filter((r) => !r.isCustom)
     .sort((a, b) => b.keyword.length - a.keyword.length);
@@ -74,7 +89,7 @@ export function resolveCategoryId(
     }
   }
 
-  for (const [catName, keywords] of Object.entries(DEFAULT_CATEGORY_KEYWORDS)) {
+  for (const [catName, keywords] of Object.entries(defaultCategoryKeywords)) {
     for (const kw of keywords) {
       if (merchantLower.includes(kw)) {
         const id = byName.get(catName.toLowerCase());
@@ -83,7 +98,6 @@ export function resolveCategoryId(
     }
   }
 
-  // 4. Body-level keyword rules (longest keyword first)
   for (const rule of defaultRules) {
     const kw = rule.keyword.trim().toLowerCase();
     if (kw && haystack.includes(kw)) {
@@ -91,9 +105,8 @@ export function resolveCategoryId(
     }
   }
 
-  // Sort hardcoded categories by longest keyword globally so specific keywords like "jiosaavn" beat "jio"
   const sortedStaticEntries: Array<{ kw: string; catName: string }> = [];
-  for (const [catName, keywords] of Object.entries(DEFAULT_CATEGORY_KEYWORDS)) {
+  for (const [catName, keywords] of Object.entries(defaultCategoryKeywords)) {
     for (const kw of keywords) {
       sortedStaticEntries.push({ kw: kw.toLowerCase(), catName: catName.toLowerCase() });
     }
@@ -107,9 +120,8 @@ export function resolveCategoryId(
     }
   }
 
-  // 5. Credits without an explicit salary/payroll marker: P2P incoming transfers go to Transfer; others go to Other (never Salary).
   if (type === 'credit') {
-    if (parserRules.p2pCreditContextRe.test(haystack)) {
+    if (parserRules.p2pCreditContext.test(haystack)) {
       const transferId = byName.get('transfer');
       if (transferId !== undefined) return transferId;
     }

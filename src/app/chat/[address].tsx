@@ -2,51 +2,50 @@ import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
-  ArrowLeft,
-  CheckSquare,
-  Copy,
-  Forward,
-  Info,
-  Star,
-  Trash2,
-  X
+    ArrowLeft,
+    CheckSquare,
+    Copy,
+    Forward,
+    Info,
+    Star,
+    Trash2,
+    X
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  FlatList,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  View
+    ActivityIndicator,
+    Alert,
+    FlatList,
+    KeyboardAvoidingView,
+    Platform,
+    Pressable,
+    View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
-  AppText,
-  type ContactAttachment,
-  type MediaAttachment,
-  MessageComposer,
-  Sheet,
+    AppText,
+    type ContactAttachment,
+    type MediaAttachment,
+    MessageComposer,
+    Sheet,
 } from '@/components';
 import { MessageDetailsSheet } from '@/components/Messages/MessageDetailsSheet';
+import { appConfig } from '@/config';
 import {
-  CHAT_PAGE_STEP,
-  type ChatThreadMessageItem,
-  getRawMessageDetails,
-  INITIAL_CHAT_PAGE_SIZE,
-  type RawMessageRow,
-  setMessagesStarred,
-  useLiveChatThread,
+    type ChatThreadMessageItem,
+    getRawMessageDetails,
+    type RawMessageRow,
+    setMessagesStarred,
+    useLiveChatThread,
 } from '@/db';
 import {
-  deleteMessagesEverywhere,
-  launchSystemMmsFallback,
-  markConversationRead,
-  resolveContactDisplayName,
-  sendConversationMessage,
-  useContactDirectory,
+    deleteMessagesEverywhere,
+    launchSystemMmsFallback,
+    markConversationRead,
+    resolveContactDisplayName,
+    sendConversationMessage,
+    useContactDirectory,
 } from '@/services';
 import { useAppStore } from '@/store';
 import { useTheme } from '@/theme';
@@ -55,7 +54,7 @@ import { useAndroidKeyboardHeight } from '@/utils/keyboard';
 import { navigateBackSafe } from '@/utils/navigation';
 
 import { ChatMessageBubble } from '@/components/Messages/ChatMessage';
-import { MAX_MESSAGES, THREAD_FOOTER_TEXT_STYLE } from '@/shared/constants/message.constant';
+import { THREAD_FOOTER_TEXT_STYLE } from '@/shared/constants/message.constant';
 
 
 export default function ChatThreadScreen() {
@@ -83,9 +82,9 @@ export default function ChatThreadScreen() {
   const contactDirectory = useContactDirectory();
   const { nameMap } = contactDirectory;
 
-  const [pageSize, setPageSize] = useState(INITIAL_CHAT_PAGE_SIZE);
+  const [pageSize, setPageSize] = useState(appConfig.db.chatPageSize);
   useEffect(() => {
-    setPageSize(INITIAL_CHAT_PAGE_SIZE);
+    setPageSize(appConfig.db.chatPageSize);
   }, [decodedAddress]);
 
   const { messages, hasMore, hasUnread, isLoading, isLoadingMore } = useLiveChatThread(
@@ -345,8 +344,10 @@ export default function ChatThreadScreen() {
   const keyExtractor = useCallback((item: ChatThreadMessageItem) => String(item.id), []);
 
   const handleLoadOlder = useCallback(() => {
-    if (!hasMore || isLoading || isLoadingMore || pageSize >= MAX_MESSAGES) return;
-    setPageSize((prev) => Math.min(prev + CHAT_PAGE_STEP, MAX_MESSAGES));
+    if (!hasMore || isLoading || isLoadingMore || pageSize >= appConfig.db.chatMaxMessages) return;
+    setPageSize((prev) =>
+      Math.min(prev + appConfig.db.chatPageStep, appConfig.db.chatMaxMessages)
+    );
   }, [hasMore, isLoading, isLoadingMore, pageSize]);
 
   const startedLabel = useMemo(() => {

@@ -28,6 +28,7 @@ import {
   requestPostNotificationPermission,
   runHistoricalBackfill,
 } from '@/services';
+import { appConfig } from '@/config';
 import { useAppStore } from '@/store';
 import { useTheme } from '@/theme';
 import { navigateBackSafe } from '@/utils/navigation';
@@ -48,7 +49,7 @@ export default function PermissionsSettingsScreen() {
   });
   const [busy, setBusy] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
-  const [syncDays, setSyncDays] = useState<90 | 180 | 365>(180);
+  const [syncDays, setSyncDays] = useState<number>(appConfig.services.defaultBackfillDays);
 
   const [syncVisible, setSyncVisible] = useState(false);
   const [syncProgress, setSyncProgress] = useState(0);
@@ -299,7 +300,7 @@ export default function PermissionsSettingsScreen() {
               </AppText>
             </View>
             <View className="flex-row gap-1.5">
-              {([90, 180, 365] as const).map((d) => (
+              {appConfig.services.manualBackfillDayOptions.map((d) => (
                 <Pressable
                   key={d}
                   onPress={() => setSyncDays(d)}

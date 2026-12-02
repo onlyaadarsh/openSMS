@@ -1,10 +1,7 @@
 // src/config/remoteConfig.ts
-import { createMMKV } from 'react-native-mmkv';
-import { AppConfig, DEFAULT_CONFIG, DeepPartial } from './defaults';
-
-// If you are on react-native-mmkv v3, swap to `import { MMKV } from 'react-native-mmkv'`,
-// use `new MMKV({ id: 'opensms-remote-config' })`, and replace `storage.remove` with `storage.delete`.
-const storage = createMMKV({ id: 'opensms-remote-config' });
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { AppConfig, DeepPartial } from './defaults';
+import { DEFAULT_CONFIG } from './defaults';
 
 const STORAGE_KEY = 'remote_config_overrides_v1';
 const DEFAULT_TIMEOUT_MS = 8_000;
@@ -54,11 +51,11 @@ export function deepMerge<T extends Record<string, any>>(
 }
 
 /**
- * Synchronously loads cached server overrides from MMKV and merges them onto defaults.
+ * Loads cached overrides and merges them onto local defaults.
  */
-export function loadCachedConfig(): AppConfig {
+export async function loadCachedConfig(): Promise<AppConfig> {
   try {
-    const raw = storage.getString(STORAGE_KEY);
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_CONFIG;
 
     const parsed: unknown = JSON.parse(raw);
@@ -70,13 +67,18 @@ export function loadCachedConfig(): AppConfig {
   }
 }
 
-let currentConfig: AppConfig = loadCachedConfig();
+let currentConfig: AppConfig = DEFAULT_CONFIG;
+
+export async function initializeConfig(): Promise<AppConfig> {
+  currentConfig = await loadCachedConfig();
+  return currentConfig;
+}
 
 /**
  * Live read-only config object for services, parser, and non-React utilities.
  * Dynamically mirrors every module key registered in DEFAULT_CONFIG.
  *
- * Usage: const { ingestionBatchSize } = appConfig.services;
+ * Usage: const { deepBackfillDays } = appConfig.services;
  */
 export const appConfig = {} as Readonly<AppConfig>;
 
@@ -123,7 +125,7 @@ export async function fetchAndMergeRemoteConfig(
     const overrides: unknown = await response.json();
     if (!isPlainObject(overrides)) return currentConfig;
 
-    storage.set(STORAGE_KEY, JSON.stringify(overrides));
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
     currentConfig = deepMerge(DEFAULT_CONFIG, overrides as DeepPartial<AppConfig>);
   } catch {
     // Offline, timed out, or malformed JSON: keep existing cached/default config
@@ -137,8 +139,10 @@ export async function fetchAndMergeRemoteConfig(
 /**
  * Applies overrides locally (useful for unit tests or a hidden dev/debug screen).
  */
-export function applyLocalConfigOverrides(overrides: DeepPartial<AppConfig>): AppConfig {
-  storage.set(STORAGE_KEY, JSON.stringify(overrides));
+export async function applyLocalConfigOverrides(
+  overrides: DeepPartial<AppConfig>
+): Promise<AppConfig> {
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(overrides));
   currentConfig = deepMerge(DEFAULT_CONFIG, overrides);
   return currentConfig;
 }
@@ -146,8 +150,8 @@ export function applyLocalConfigOverrides(overrides: DeepPartial<AppConfig>): Ap
 /**
  * Clears cached server overrides and restores local DEFAULT_CONFIG.
  */
-export function resetRemoteConfig(): AppConfig {
-  storage.remove(STORAGE_KEY);
+export async function resetRemoteConfig(): Promise<AppConfig> {
+  await AsyncStorage.removeItem(STORAGE_KEY);
   currentConfig = DEFAULT_CONFIG;
   return currentConfig;
 }

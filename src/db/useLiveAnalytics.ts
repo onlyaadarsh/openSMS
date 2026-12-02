@@ -3,39 +3,40 @@ import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
 import { addDatabaseChangeListener } from 'expo-sqlite';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { appConfig } from '@/config';
 import { extractBill, type SelfTransferStatus } from '@/parser';
 import { useAppStore } from '@/store';
 import {
-  daysAgoMs,
-  endOfMonthMs,
-  formatShortDate,
-  formatTimeOnly,
-  previousMonthRangeMs,
-  startOfDayMs,
-  startOfMonthMs,
+    daysAgoMs,
+    endOfMonthMs,
+    formatShortDate,
+    formatTimeOnly,
+    previousMonthRangeMs,
+    startOfDayMs,
+    startOfMonthMs,
 } from '@/utils/date';
 import { normalizeThreadAddress } from '@/utils/phone';
 
-import { INITIAL_THREAD_PAGE_SIZE, MessageBucket, MessageFilterCategory } from '@/shared/constants/db.constant';
+import { MessageBucket, MessageFilterCategory } from '@/shared/constants/db.constant';
 import { db } from './client';
 import type {
-  CategoryBreakdownItem,
-  CategoryComparisonItem,
-  DailySpendPoint,
-  InsightsSummary,
-  MerchantSummary,
-  RecurringSubscriptionItem,
-  SpendChannelBreakdownItem,
-  TransactionDetailItem,
-  TransactionFilterOptions,
+    CategoryBreakdownItem,
+    CategoryComparisonItem,
+    DailySpendPoint,
+    InsightsSummary,
+    MerchantSummary,
+    RecurringSubscriptionItem,
+    SpendChannelBreakdownItem,
+    TransactionDetailItem,
+    TransactionFilterOptions,
 } from './queries';
 import {
-  type AccountRow,
-  accounts,
-  categories,
-  type RawMessageRow,
-  rawMessages,
-  transactions,
+    type AccountRow,
+    accounts,
+    categories,
+    type RawMessageRow,
+    rawMessages,
+    transactions,
 } from './schema';
 
 export interface NextBillPreview {
@@ -72,9 +73,6 @@ export interface LiveDashboardData {
   };
   isLoading?: boolean;
 }
-
-export const INITIAL_LEDGER_PAGE_SIZE = 30;
-export const LEDGER_PAGE_STEP = 30;
 
 function mapJoinedTransactionRow(r: {
   id: number;
@@ -161,7 +159,7 @@ export function buildDashboardSummaryFromWindow(params: {
   );
 
   const catSpendMap = new Map<number, { spent: number; count: number }>();
-  const trendDays = 14;
+  const trendDays = appConfig.analytics.dashboardTrendDays;
   const todayStart = startOfDayMs(now);
   const trendStart = daysAgoMs(trendDays - 1, todayStart);
   const dayBuckets = new Map<number, number>();
@@ -382,7 +380,7 @@ async function fetchDashboardSummarySnapshot(
         .leftJoin(categories, eq(transactions.categoryId, categories.id))
         .leftJoin(accounts, eq(transactions.accountId, accounts.id))
         .orderBy(desc(transactions.timestamp))
-        .limit(5),
+        .limit(appConfig.db.dashboardRecentTransactionsLimit),
       db
         .select({
           id: transactions.id,
@@ -410,7 +408,7 @@ async function fetchDashboardSummarySnapshot(
         .leftJoin(accounts, eq(transactions.accountId, accounts.id))
         .where(eq(transactions.selfTransferStatus, 'suspected'))
         .orderBy(desc(transactions.timestamp))
-        .limit(5),
+        .limit(appConfig.db.suspectedSelfTransfersLimit),
       db.select().from(categories),
       db.select().from(accounts).orderBy(desc(accounts.updatedAt)),
       db
@@ -616,7 +614,7 @@ function buildTransactionFilterWhere(filters: TransactionFilterOptions): SQL | u
 
 export function useLiveLedgerFeed(
   filters: TransactionFilterOptions,
-  limit = INITIAL_LEDGER_PAGE_SIZE
+  limit = appConfig.db.transactionsPageSize
 ) {
   const dataVersion = useAppStore((s) => s.dataVersion);
   const trimmedSearch = filters.search?.trim().toLowerCase() ?? '';
@@ -789,21 +787,32 @@ export interface RichInsightsResult {
   ccRepaymentTransactions: TransactionDetailItem[];
 }
 
-const SKIP_RECURRING_MERCHANTS = new Set([
-  'miscellaneous',
-  'unknown merchant',
-  'upi / card payment',
-  'bank credit',
-]);
+type AnalyticsRegexRules = {
+  creditCardBillPaymentMerchant: RegExp;
+  knownSubscriptionMerchant: RegExp;
+  mandateOrSubscriptionSms: RegExp;
+};
 
-const CREDIT_CARD_BILL_PAYMENT_MERCHANT_RE =
-  /\b(?:cred\s*club|dreamplug|credpay|credit\s*card|cc\s*bill)\b/i;
+let cachedAnalyticsConfig: typeof appConfig.analytics | undefined;
+let cachedAnalyticsRules: AnalyticsRegexRules | undefined;
 
-const KNOWN_SUBSCRIPTION_MERCHANT_RE =
-  /\b(?:netflix|spotify|jiosaavn|youtube\s*(?:premium|music)?|prime\s*video|amazon\s*prime|jiohotstar|hotstar|sony\s*liv|sonyliv|zee5|audible|kindle|apple\.com\/bill|apple\s+services|apple\s+media|itunes|icloud\+?|google\s*one|google\s*play|play\s*store|google\s*cloud|aws|spaceship|chatgpt|openai|claude|anthropic|cursor|perplexity|midjourney|github|notion|figma|canva|adobe|microsoft|dropbox|hostinger|godaddy|cloudflare|vercel|digitalocean|hetzner|discord|linkedin|swiggy\s*one|zomato\s*gold|cult\.?fit|speakx|naukri)\b/i;
+function getAnalyticsRegexRules(): AnalyticsRegexRules {
+  const config = appConfig.analytics;
+  if (config === cachedAnalyticsConfig && cachedAnalyticsRules) {
+    return cachedAnalyticsRules;
+  }
 
-const MANDATE_OR_SUB_SMS_RE =
-  /\b(?:subscription|auto[\s-]?pay|e[\s-]?mandate|upi[\s-]?mandate|standing\s+instruction|si\s+debit|auto[\s-]?renew(?:al|ed)?|membership\s+(?:fee|plan|renew(?:ed|al)?)|recurring\s+(?:payment|charge|mandate)|nach\s+debit|monthly\s+plan|annual\s+plan|yearly\s+plan)\b/i;
+  cachedAnalyticsConfig = config;
+  cachedAnalyticsRules = {
+    creditCardBillPaymentMerchant: new RegExp(
+      config.creditCardBillPaymentMerchantPattern,
+      'i'
+    ),
+    knownSubscriptionMerchant: new RegExp(config.knownSubscriptionMerchantPattern, 'i'),
+    mandateOrSubscriptionSms: new RegExp(config.mandateOrSubscriptionSmsPattern, 'i'),
+  };
+  return cachedAnalyticsRules;
+}
 
 function toDetailItemFromInsightRow(row: InsightDebitRow, fallbackIndex: number): TransactionDetailItem {
   return {
@@ -848,8 +857,7 @@ function getClampedDayDiff(tsA: number, tsB: number): number {
 }
 
 /**
- * Standard cadence analyzer supporting Weekly (5-9d), Monthly (24-36d across consecutive
- * months with +-5 day alignment), Quarterly (78-102d), and Yearly (345-382d) cycles.
+ * Detects recurring charges using the configured cadence windows and amount tolerances.
  */
 function detectSubscriptionCadence(
   entries: Array<{ amount: number; timestamp: number }>
@@ -878,10 +886,18 @@ function detectSubscriptionCadence(
 
       const deltaDays = (cursor.timestamp - cand.timestamp) / 86_400_000;
       const dayDiff = getClampedDayDiff(cand.timestamp, cursor.timestamp);
-      const tolerance = Math.max(25, Math.min(cursor.amount, cand.amount) * 0.15);
+      const tolerance = Math.max(
+        appConfig.analytics.recurringAmountAbsoluteTolerance,
+        Math.min(cursor.amount, cand.amount) * appConfig.analytics.recurringAmountRelativeTolerance
+      );
       const amountConsistent = Math.abs(cursor.amount - cand.amount) <= tolerance;
 
-      if (deltaDays >= 24 && deltaDays <= 36 && dayDiff <= 5 && amountConsistent) {
+      if (
+        deltaDays >= appConfig.analytics.monthlyCadenceMinimumDays &&
+        deltaDays <= appConfig.analytics.monthlyCadenceMaximumDays &&
+        dayDiff <= appConfig.analytics.monthlyCadenceDayTolerance &&
+        amountConsistent
+      ) {
         chain.push(cand);
         cursor = cand;
         targetMonth = candMonth - 1;
@@ -891,10 +907,10 @@ function detectSubscriptionCadence(
     if (chain.length > bestMonthly.length) {
       bestMonthly = chain;
     }
-    if (bestMonthly.length >= 3) break;
+    if (bestMonthly.length >= appConfig.analytics.recurringMinimumOccurrences + 1) break;
   }
 
-  if (bestMonthly.length >= 2) {
+  if (bestMonthly.length >= appConfig.analytics.recurringMinimumOccurrences) {
     const avg = bestMonthly.reduce((sum, item) => sum + item.amount, 0) / bestMonthly.length;
     return {
       estimatedAmount: Math.round(avg * 100) / 100,
@@ -910,13 +926,25 @@ function detectSubscriptionCadence(
   for (let j = sorted.length - 2; j >= 0; j--) {
     const prev = sorted[j];
     const deltaDays = (latest.timestamp - prev.timestamp) / 86_400_000;
-    const tolerance = Math.max(25, Math.min(latest.amount, prev.amount) * 0.15);
+    const tolerance = Math.max(
+      appConfig.analytics.recurringAmountAbsoluteTolerance,
+      Math.min(latest.amount, prev.amount) * appConfig.analytics.recurringAmountRelativeTolerance
+    );
     if (Math.abs(latest.amount - prev.amount) > tolerance) continue;
 
     let cadenceLabel: 'Weekly' | 'Quarterly' | 'Yearly' | null = null;
-    if (deltaDays >= 5.5 && deltaDays <= 9) cadenceLabel = 'Weekly';
-    else if (deltaDays >= 78 && deltaDays <= 102) cadenceLabel = 'Quarterly';
-    else if (deltaDays >= 345 && deltaDays <= 382) cadenceLabel = 'Yearly';
+    if (
+      deltaDays >= appConfig.analytics.weeklyCadenceMinimumDays &&
+      deltaDays <= appConfig.analytics.weeklyCadenceMaximumDays
+    ) cadenceLabel = 'Weekly';
+    else if (
+      deltaDays >= appConfig.analytics.quarterlyCadenceMinimumDays &&
+      deltaDays <= appConfig.analytics.quarterlyCadenceMaximumDays
+    ) cadenceLabel = 'Quarterly';
+    else if (
+      deltaDays >= appConfig.analytics.yearlyCadenceMinimumDays &&
+      deltaDays <= appConfig.analytics.yearlyCadenceMaximumDays
+    ) cadenceLabel = 'Yearly';
 
     if (cadenceLabel) {
       const avg = (latest.amount + prev.amount) / 2;
@@ -941,9 +969,10 @@ function resolveSpendChannel(txn: InsightDebitRow): {
 } {
   const cat = (txn.categoryName ?? 'Other').toLowerCase();
   const merchant = txn.merchant.trim();
+  const analyticsRules = getAnalyticsRegexRules();
 
   if (
-    CREDIT_CARD_BILL_PAYMENT_MERCHANT_RE.test(merchant) ||
+    analyticsRules.creditCardBillPaymentMerchant.test(merchant) ||
     (cat === 'bills' && /\b(cred|card|cc)\b/i.test(merchant))
   ) {
     return {
@@ -1014,6 +1043,10 @@ export function buildRichLedgerInsights(
   allCats: Array<{ id: number; name: string; color: string }>,
   options: LedgerInsightsFilterOptions = {}
 ): RichInsightsResult {
+  const analyticsRules = getAnalyticsRegexRules();
+  const skipRecurringMerchants = new Set(
+    appConfig.parser.genericMerchantNames.map((name) => name.toLowerCase())
+  );
   const now = options.now ?? Date.now();
   const currentDate = new Date(now);
   const hasRangeFilter =
@@ -1067,7 +1100,7 @@ export function buildRichLedgerInsights(
     if (hasRangeFilter && (r.timestamp < activeStart || r.timestamp > activeEnd)) return false;
     return (
       (r.categoryName ?? '').toLowerCase() === 'bills' &&
-      CREDIT_CARD_BILL_PAYMENT_MERCHANT_RE.test(r.merchant)
+      analyticsRules.creditCardBillPaymentMerchant.test(r.merchant)
     );
   });
 
@@ -1094,16 +1127,16 @@ export function buildRichLedgerInsights(
 
   allDebits.forEach((txn, idx) => {
     const key = txn.merchant.trim().toLowerCase();
-    if (!key || SKIP_RECURRING_MERCHANTS.has(key)) return;
-    if (CREDIT_CARD_BILL_PAYMENT_MERCHANT_RE.test(key)) return;
+    if (!key || skipRecurringMerchants.has(key)) return;
+    if (analyticsRules.creditCardBillPaymentMerchant.test(key)) return;
     const catName = txn.categoryName ?? 'Other';
     const catLower = catName.toLowerCase();
     if (catLower === 'transfer' || catLower === 'salary') return;
 
     const isSubCat = catLower === 'subscriptions';
-    const isKnownSub = KNOWN_SUBSCRIPTION_MERCHANT_RE.test(txn.merchant);
+    const isKnownSub = analyticsRules.knownSubscriptionMerchant.test(txn.merchant);
     const isMandate = Boolean(
-      txn.rawBody && MANDATE_OR_SUB_SMS_RE.test(`${txn.merchant} ${txn.rawBody}`)
+      txn.rawBody && analyticsRules.mandateOrSubscriptionSms.test(`${txn.merchant} ${txn.rawBody}`)
     );
 
     const detailItem = toDetailItemFromInsightRow(txn, -(idx + 10_000));
@@ -1244,7 +1277,9 @@ export function buildRichLedgerInsights(
   );
 
   const merchantTransactions: Record<string, TransactionDetailItem[]> = {};
-  const topMerchants: MerchantSummary[] = sortedMerchantGroups.slice(0, 8).map((m) => {
+  const topMerchants: MerchantSummary[] = sortedMerchantGroups
+    .slice(0, appConfig.analytics.dashboardTopMerchantsLimit)
+    .map((m) => {
     let topCategory = 'Other';
     let topCatVotes = -1;
     for (const [name, votes] of m.categoryCounts.entries()) {
@@ -1262,7 +1297,7 @@ export function buildRichLedgerInsights(
       lastTimestamp: m.lastTs,
       categoryName: topCategory,
     };
-  });
+    });
 
   const channelTransactions: Record<string, TransactionDetailItem[]> = {};
   const spendChannels: SpendChannelBreakdownItem[] = Array.from(channelMap.values())
@@ -1531,7 +1566,6 @@ export function useLiveCalendarMonthTransactions(
 }
 
 
-
 export interface ConversationThreadItem {
   threadAddress: string;
   displayAddress: string;
@@ -1707,12 +1741,12 @@ export function findMatchingContactAddresses(
       if (!seen.has(normalized)) {
         seen.add(normalized);
         matches.push(normalized);
-        if (matches.length >= 150) break;
+        if (matches.length >= appConfig.db.contactAddressSearchLimit) break;
       }
       if (addr !== normalized && !seen.has(addr)) {
         seen.add(addr);
         matches.push(addr);
-        if (matches.length >= 150) break;
+        if (matches.length >= appConfig.db.contactAddressSearchLimit) break;
       }
     }
   }
@@ -1723,7 +1757,7 @@ export function useLiveConversationThreads(
   filter: MessageFilterCategory,
   search: string,
   contactNames: Record<string, string> = {},
-  limit = INITIAL_THREAD_PAGE_SIZE,
+  limit = appConfig.db.threadsPageSize,
   pinnedThreads: string[] = []
 ) {
   const messageVersion = useAppStore((s) => s.messageVersion);
@@ -1862,7 +1896,7 @@ export function useLiveConversationThreads(
             mergeGroupedThreadRows(combinedRaw),
             pinnedThreads
           );
-          if (!trimmedSearch && targetLimit <= INITIAL_THREAD_PAGE_SIZE) {
+          if (!trimmedSearch && targetLimit <= appConfig.db.threadsPageSize) {
             initialPageCacheRef.current.pages.set(filter, items);
           }
           setResolvedResult({
@@ -1891,7 +1925,7 @@ export function useLiveConversationThreads(
   }, [baseQueryKey, queryKey, whereClause, limit, filter, trimmedSearch, pinnedThreads]);
 
   const cachedInitialPage =
-    !trimmedSearch && limit <= INITIAL_THREAD_PAGE_SIZE
+    !trimmedSearch && limit <= appConfig.db.threadsPageSize
       ? initialPageCacheRef.current.pages.get(filter)
       : undefined;
 
@@ -1909,7 +1943,7 @@ export function useLiveConversationThreads(
     : isSameBaseResolved
       ? resolvedResult.hasMore
       : cachedInitialPage
-        ? cachedInitialPage.length >= INITIAL_THREAD_PAGE_SIZE
+        ? cachedInitialPage.length >= appConfig.db.threadsPageSize
         : false;
 
   const isLoading = !isExactResolved && !isSameBaseResolved && !cachedInitialPage;
@@ -1924,10 +1958,6 @@ export function useLiveConversationThreads(
     isLoadingMore,
   };
 }
-
-export const INITIAL_CHAT_PAGE_SIZE = 24;
-export const CHAT_PAGE_STEP = 30;
-const CHAT_THREAD_CACHE_MAX = 12;
 
 export interface ChatThreadMessageItem {
   id: number;
@@ -1990,7 +2020,7 @@ function touchChatThreadCache(key: string, entry: ChatThreadCacheEntry): void {
     chatThreadPageCache.delete(key);
   }
   chatThreadPageCache.set(key, entry);
-  if (chatThreadPageCache.size > CHAT_THREAD_CACHE_MAX) {
+  if (chatThreadPageCache.size > appConfig.db.chatThreadCacheMax) {
     const oldestKey = chatThreadPageCache.keys().next().value;
     if (oldestKey !== undefined) {
       chatThreadPageCache.delete(oldestKey);
@@ -2096,7 +2126,7 @@ async function queryChatThreadRows(
 }
 
 /**
- * Warms the initial 24-row page of a chat thread while the screen transition plays,
+ * Warms the initial configured page of a chat thread while the screen transition plays,
  * eliminating empty flash when opening any conversation.
  */
 export function prefetchChatThread(threadAddress: string): void {
@@ -2111,9 +2141,9 @@ export function prefetchChatThread(threadAddress: string): void {
   const inflightKey = `${version}:${cacheKey}`;
   if (inFlightChatPrefetches.has(inflightKey)) return;
 
-  const task = queryChatThreadRows(rawTarget, normalizedTarget, INITIAL_CHAT_PAGE_SIZE)
+  const task = queryChatThreadRows(rawTarget, normalizedTarget, appConfig.db.chatPageSize)
     .then((rows) => {
-      const { items, hasMore } = formatChatThreadRows(rows, INITIAL_CHAT_PAGE_SIZE);
+      const { items, hasMore } = formatChatThreadRows(rows, appConfig.db.chatPageSize);
       if (useAppStore.getState().messageVersion === version) {
         touchChatThreadCache(cacheKey, { version, items, hasMore });
       }
@@ -2128,7 +2158,7 @@ export function prefetchChatThread(threadAddress: string): void {
 
 export function useLiveChatThread(
   threadAddress: string,
-  limit = INITIAL_CHAT_PAGE_SIZE
+  limit = appConfig.db.chatPageSize
 ): LiveChatThreadResult {
   const messageVersion = useAppStore((s) => s.messageVersion);
   const rawTarget = threadAddress.trim();
@@ -2152,7 +2182,7 @@ export function useLiveChatThread(
     validInitialCache
       ? {
           cacheKey,
-          key: `${messageVersion}:${cacheKey}:${INITIAL_CHAT_PAGE_SIZE}`,
+          key: `${messageVersion}:${cacheKey}:${appConfig.db.chatPageSize}`,
           items: validInitialCache.items,
           hasMore: validInitialCache.hasMore,
         }
@@ -2182,7 +2212,7 @@ export function useLiveChatThread(
               : [];
           const { items, hasMore } = formatChatThreadRows(rows, targetLimit, prevForStabilize);
           itemsStateRef.current = { cacheKey: targetCacheKey, items };
-          if (targetLimit <= INITIAL_CHAT_PAGE_SIZE) {
+          if (targetLimit <= appConfig.db.chatPageSize) {
             touchChatThreadCache(targetCacheKey, {
               version: targetVersion,
               items,
@@ -2250,7 +2280,7 @@ export function useLiveChatThread(
  * Queries starred ("Fav") individual SMS messages via `raw_messages_starred_idx`
  * so the Messages tab reveals the Fav tab whenever ≥ 1 favorite exists.
  */
-export function useLiveFavoriteMessages(limit = 150) {
+export function useLiveFavoriteMessages(limit = appConfig.db.favoriteMessagesLimit) {
   const messageVersion = useAppStore((s) => s.messageVersion);
   const [state, setState] = useState<{
     messages: FavoriteMessageItem[];
@@ -2345,7 +2375,10 @@ export function useLiveTriageInbox(
 
     for (const m of allMessages) {
       if (m.bucket === 'otp') {
-        if (!m.isArchived && nowMs - m.receivedAt < 15 * 60_000) {
+        if (
+          !m.isArchived &&
+          nowMs - m.receivedAt < appConfig.parser.otpExpirationMinutes * 60_000
+        ) {
           counts.otp++;
         }
       } else {

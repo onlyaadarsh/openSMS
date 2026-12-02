@@ -1,5 +1,17 @@
-// src/db/db.config.ts
 export const DB_CONFIG = {
   transactionsPageSize: 30,
-  topMerchantsLimit: 5,
+  transactionsPageStep: 30,
+  threadsPageSize: 25,
+  threadsPageStep: 25,
+  chatPageSize: 24,
+  chatPageStep: 30,
+  chatMaxMessages: 400,
+  chatThreadCacheMax: 12,
+  favoriteMessagesLimit: 150,
+  contactAddressSearchLimit: 150,
+  dashboardRecentTransactionsLimit: 5,
+  suspectedSelfTransfersLimit: 5,
+  recentTransactionsLimit: 6,
+  unreadThreadMessageScanLimit: 25,
+  emergencyAlertScanLimit: 250,
 };

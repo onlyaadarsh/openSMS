@@ -1,55 +1,56 @@
 import { and, desc, eq, gte, inArray, lte, or, sql } from 'drizzle-orm';
 
+import { appConfig } from '@/config';
 import {
-  classifySelfTransferHeuristic,
-  computeEnrichmentPatch,
-  DEDUP_WINDOW_MS,
-  findDuplicateTransaction,
-  findPairedSelfTransfers,
-  parseMessage,
-  type ParseResult,
-  type RawInputMessage,
-  resolveCategoryId,
-  type SelfTransferStatus,
+    classifySelfTransferHeuristic,
+    computeEnrichmentPatch,
+    findDuplicateTransaction,
+    findPairedSelfTransfers,
+    parseMessage,
+    type ParseResult,
+    type RawInputMessage,
+    resolveCategoryId,
+    type SelfTransferStatus,
 } from '@/parser';
 
 import {
-  daysAgoMs,
-  endOfMonthMs,
-  formatShortDate,
-  isWithinMinutes,
-  previousMonthRangeMs,
-  startOfDayMs,
-  startOfMonthMs,
+    daysAgoMs,
+    endOfMonthMs,
+    formatShortDate,
+    isWithinMinutes,
+    previousMonthRangeMs,
+    startOfDayMs,
+    startOfMonthMs,
 } from '@/utils/date';
 import { isEmergencyAlertMessage } from '@/utils/emergencyAlerts';
 import {
-  type ExportableTransaction,
-  type FullBackupPayload,
+    type ExportableTransaction,
+    type FullBackupPayload,
 } from '@/utils/exportFormat';
 import { computeMessageFingerprint } from '@/utils/hash';
 import { expandThreadAddressVariants, normalizeThreadAddress } from '@/utils/phone';
 
-import { DEFAULT_CATEGORIES, DEFAULT_CATEGORY_KEYWORDS } from '@/shared/constants';
 import { db } from './client';
 import {
-  type AccountRow,
-  accounts,
-  categories,
-  type CategoryRow,
-  merchantRules,
-  type RawMessageRow,
-  rawMessages,
-  transactions,
+    type AccountRow,
+    accounts,
+    categories,
+    type CategoryRow,
+    merchantRules,
+    type RawMessageRow,
+    rawMessages,
+    transactions,
 } from './schema';
 
 export async function ensureBaseSeeds(): Promise<void> {
+  const defaultCategories = appConfig.categories.defaults;
+  const defaultCategoryKeywords = appConfig.categories.keywords;
   const existingCats = await db.select().from(categories);
   if (existingCats.length === 0) {
     await db
       .insert(categories)
       .values(
-        DEFAULT_CATEGORIES.map((c) => ({
+        defaultCategories.map((c) => ({
           name: c.name,
           icon: c.icon,
           color: c.color,
@@ -67,7 +68,7 @@ export async function ensureBaseSeeds(): Promise<void> {
   const existingByKeyword = new Map(existingRules.map((r) => [r.keyword.toLowerCase(), r]));
   const toInsert: Array<{ keyword: string; categoryId: number; isCustom: boolean }> = [];
 
-  for (const [catName, keywords] of Object.entries(DEFAULT_CATEGORY_KEYWORDS)) {
+  for (const [catName, keywords] of Object.entries(defaultCategoryKeywords)) {
     const catId = byName.get(catName.toLowerCase());
     if (!catId) continue;
     for (const kw of keywords) {
@@ -246,7 +247,10 @@ export async function insertRawMessageAndTransaction(
           .set({
             bucket: 'otp',
             otpCode: parseResult.otp?.code ?? null,
-            isArchived: !isWithinMinutes(msg.receivedAt, 15),
+            isArchived: !isWithinMinutes(
+              msg.receivedAt,
+              appConfig.parser.otpExpirationMinutes
+            ),
           })
           .where(eq(rawMessages.id, duplicateRaw.id))
           .run();
@@ -280,7 +284,9 @@ export async function insertRawMessageAndTransaction(
         billAmount: parseResult.bill?.amount ?? null,
         billDueDate: parseResult.bill?.dueDate ?? null,
         isArchived:
-          parseResult.bucket === 'otp' ? !isWithinMinutes(msg.receivedAt, 15) : false,
+          parseResult.bucket === 'otp'
+            ? !isWithinMinutes(msg.receivedAt, appConfig.parser.otpExpirationMinutes)
+            : false,
         systemSmsId: msg.systemSmsId ?? null,
         fingerprint,
       })
@@ -303,8 +309,8 @@ export async function insertRawMessageAndTransaction(
       parsed.timestamp
     );
 
-    const windowStart = parsed.timestamp - DEDUP_WINDOW_MS;
-    const windowEnd = parsed.timestamp + DEDUP_WINDOW_MS;
+    const windowStart = parsed.timestamp - appConfig.parser.deduplicationWindowMs;
+    const windowEnd = parsed.timestamp + appConfig.parser.deduplicationWindowMs;
 
     const nearbyCandidates = tx
       .select({
@@ -364,9 +370,8 @@ export async function insertRawMessageAndTransaction(
       categoryName: catObj?.name ?? null,
     });
 
-    // Check for an opposite-type transaction of matching amount within 6 hours across a different account
-    const pairStart = parsed.timestamp - 6 * 60 * 60 * 1000;
-    const pairEnd = parsed.timestamp + 6 * 60 * 60 * 1000;
+    const pairStart = parsed.timestamp - appConfig.parser.selfTransferConfirmedWindowMs;
+    const pairEnd = parsed.timestamp + appConfig.parser.selfTransferConfirmedWindowMs;
     const oppositeType = parsed.type === 'debit' ? 'credit' : 'debit';
     const pairCandidates = tx
       .select({
@@ -388,7 +393,7 @@ export async function insertRawMessageAndTransaction(
     const matchedPartner = pairCandidates.find(
       (p) =>
         p.selfTransferStatus !== 'not_self_transfer' &&
-        Math.abs(p.amount - parsed.amount) <= 1 &&
+        Math.abs(p.amount - parsed.amount) <= appConfig.parser.selfTransferAmountTolerance &&
         p.accountId !== null &&
         accountId !== null &&
         p.accountId !== accountId
@@ -612,7 +617,7 @@ export async function markThreadsUnread(threadAddresses: string[]): Promise<numb
       .from(rawMessages)
       .where(whereThread)
       .orderBy(desc(rawMessages.receivedAt))
-      .limit(25);
+      .limit(appConfig.db.unreadThreadMessageScanLimit);
 
     if (candidates.length === 0) continue;
 
@@ -997,20 +1002,22 @@ export async function getCategoryBreakdown(now = Date.now()): Promise<CategoryBr
     .sort((a, b) => b.spent - a.spent);
 }
 
-export async function getRecentTransactions(limit = 6): Promise<TransactionDetailItem[]> {
+export async function getRecentTransactions(
+  limit = appConfig.db.recentTransactionsLimit
+): Promise<TransactionDetailItem[]> {
   return getTransactionsWithDetails({ includeExcluded: true, limit });
 }
 
 export async function getDashboardSummary(now = Date.now()): Promise<DashboardSummary> {
   await ensureBaseSeeds();
-  const trendDays = 14;
+  const trendDays = appConfig.analytics.dashboardTrendDays;
   const todayStart = startOfDayMs(now);
 
   const [totals, topCategories, recentTransactions, allCats, allAccounts, trendDebits] =
     await Promise.all([
       getMonthlySpendTotals(now),
       getCategoryBreakdown(now),
-      getRecentTransactions(6),
+      getRecentTransactions(appConfig.db.recentTransactionsLimit),
       db.select().from(categories),
       db.select().from(accounts).orderBy(desc(accounts.updatedAt)),
       db
@@ -1180,28 +1187,39 @@ export async function getInsightsSummary(now = Date.now()): Promise<InsightsSumm
       lastTimestamp: m.lastTs,
     }))
     .sort((a, b) => b.totalSpent - a.totalSpent)
-    .slice(0, 6);
+    .slice(0, appConfig.analytics.insightsTopMerchantsLimit);
 
   const recurringSubscriptions: RecurringSubscriptionItem[] = [];
   for (const m of merchantMap.values()) {
     const isSubscriptionCat = m.categoryName.toLowerCase() === 'subscriptions';
-    const hasRepeat = m.count >= 2;
+    const hasRepeat = m.count >= appConfig.analytics.recurringMinimumOccurrences;
     if (!hasRepeat && !isSubscriptionCat) continue;
 
     const avg = m.total / m.count;
     const isConsistentAmount = m.amounts.every(
-      (a) => Math.abs(a - avg) <= Math.max(50, avg * 0.15)
+      (a) =>
+        Math.abs(a - avg) <=
+        Math.max(
+          appConfig.analytics.recurringAmountAbsoluteTolerance,
+          avg * appConfig.analytics.recurringAmountRelativeTolerance
+        )
     );
     const spanDays =
       m.timestamps.length >= 2
         ? (Math.max(...m.timestamps) - Math.min(...m.timestamps)) / 86_400_000
         : 0;
 
-    if ((hasRepeat && isConsistentAmount && spanDays >= 18) || isSubscriptionCat) {
+    if (
+      (hasRepeat && isConsistentAmount && spanDays >= appConfig.analytics.recurringMinimumSpanDays) ||
+      isSubscriptionCat
+    ) {
       recurringSubscriptions.push({
         merchant: m.displayName,
         estimatedAmount: Math.round(avg * 100) / 100,
-        cadenceLabel: spanDays >= 20 || isSubscriptionCat ? 'Monthly' : 'Recurring',
+        cadenceLabel:
+          spanDays >= appConfig.analytics.monthlyCadenceMinimumSpanDays || isSubscriptionCat
+            ? 'Monthly'
+            : 'Recurring',
         occurrences: m.count,
         categoryName: m.categoryName,
         categoryColor: m.categoryColor,
@@ -1353,8 +1371,8 @@ export async function getTriageBucketMessages(
   bucket: 'personal' | 'transaction' | 'otp' | 'bill' | 'promo',
   now = Date.now()
 ): Promise<InboxData> {
-  // Auto-archive OTPs older than 15 minutes
-  const otpCutoff = now - 15 * 60_000;
+  // Auto-archive OTPs after the configured expiry period.
+  const otpCutoff = now - appConfig.parser.otpExpirationMinutes * 60_000;
   await db
     .update(rawMessages)
     .set({ isArchived: true })
@@ -1735,7 +1753,7 @@ export async function getEmergencyAlertRawMessages(): Promise<EmergencyAlertRawR
     .from(rawMessages)
     .where(and(eq(rawMessages.direction, 'inbound'), prefilter))
     .orderBy(desc(rawMessages.receivedAt))
-    .limit(250);
+    .limit(appConfig.db.emergencyAlertScanLimit);
 
   return rows.filter((row) => isEmergencyAlertMessage(row.sender, row.body));
 }

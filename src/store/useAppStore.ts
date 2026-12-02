@@ -4,7 +4,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 
 import { normalizeThreadAddress } from '@/utils/phone';
 
-export type BackgroundSyncPhase = 'idle' | 'quick_30d' | 'deep_180d';
+export type BackgroundSyncPhase = 'idle' | 'quick_sync' | 'deep_sync';
 
 export interface NotificationPreferences {
   showOnLockScreen: boolean;
@@ -77,8 +77,10 @@ export const useAppStore = create<AppStoreState>()(
       setInitialBackfillDone: (lastBackfillAt) =>
         set({ hasRunInitialBackfill: true, lastBackfillAt }),
       setLiveListenerActive: (liveListenerActive) => set({ liveListenerActive }),
-      setBackgroundSyncState: (isBackgroundSyncing, backgroundSyncPhase = isBackgroundSyncing ? 'quick_30d' : 'idle') =>
-        set({ isBackgroundSyncing, backgroundSyncPhase }),
+      setBackgroundSyncState: (
+        isBackgroundSyncing,
+        backgroundSyncPhase = isBackgroundSyncing ? 'quick_sync' : 'idle'
+      ) => set({ isBackgroundSyncing, backgroundSyncPhase }),
       setPreferredSimSubscriptionId: (preferredSimSubscriptionId) =>
         set({ preferredSimSubscriptionId }),
       setParserMigrationVersion: (parserMigrationVersion) => set({ parserMigrationVersion }),

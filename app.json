@@ -2,14 +2,13 @@
   "expo": {
     "name": "openSMS",
     "slug": "opensms",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "orientation": "portrait",
     "icon": "./assets/images/open-sms-icon-1024.png",
     "scheme": "opensms",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/images/open-sms-icon-1024.png",
-      "supportsTablet": true
+      "icon": "./assets/images/icon.png"
     },
     "android": {
       "package": "com.billionlogic.opensms",
@@ -26,9 +25,8 @@
         "android.permission.WRITE_CONTACTS"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#0F1115",
-        "foregroundImage": "./assets/images/open-sms-adaptive-foreground-1024.png",
-        "monochromeImage": "./assets/images/open-sms-adaptive-foreground-1024.png"
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "backgroundColor": "#0F1115"
       },
       "predictiveBackGestureEnabled": false
     },
@@ -41,9 +39,9 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#0F1115",
-          "image": "./assets/images/open-sms-logo-transparent-1024.png",
-          "imageWidth": 120
+          "backgroundColor": "#19462E",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 76
         }
       ],
       "expo-sqlite",
