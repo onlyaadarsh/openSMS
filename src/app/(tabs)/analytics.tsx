@@ -27,6 +27,7 @@ import {
   type TransactionDetailItem,
   useLiveDashboardData,
 } from '@/db';
+import { appConfig } from '@/config';
 
 import {
   ACCOUNTS_STRIP_STYLE,
@@ -130,8 +131,8 @@ export default function AnalyticsScreen() {
             variant="caption"
             colorRole="secondary"
             className="mt-1.5 text-center leading-[18px]">
-            {backgroundSyncPhase === 'quick_30d'
-              ? 'Scanning your last 30 days of alerts on-device.'
+            {backgroundSyncPhase === 'quick_sync'
+              ? `Scanning your last ${appConfig.services.quickBackfillDays} days of alerts on-device.`
               : 'Organizing spends, accounts, and monthly insights on-device.'}
           </AppText>
         </View>
@@ -401,7 +402,7 @@ export default function AnalyticsScreen() {
               </View>
 
               <View className="mt-3 gap-3.5">
-                {summary.topCategories.slice(0, 5).map((cat) => (
+                {summary.topCategories.slice(0, appConfig.analytics.topCategoriesDisplayLimit).map((cat) => (
                   <Pressable
                     key={cat.categoryId}
                     onPress={() => handleCategoryPress(cat.categoryId)}

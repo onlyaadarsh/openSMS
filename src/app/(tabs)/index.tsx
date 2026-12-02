@@ -33,6 +33,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText, Sheet, SyncProgressOverlay } from '@/components';
+import { appConfig } from '@/config';
 import {
     markThreadsUnread,
     prefetchChatThread,
@@ -56,7 +57,6 @@ import { FilterChipStrip } from '@/components/filter/FilterChipStrip';
 import { FavoriteMessageCard } from '@/components/Messages/FabMessage';
 import { ThreadFeed } from '@/components/Messages/ThreadFeed';
 import { MessageFilterCategory } from '@/shared/constants';
-import { INITIAL_THREAD_PAGE_SIZE, THREAD_PAGE_STEP } from '@/shared/constants/db.constant';
 import { useAppStore } from '@/store';
 import { useTheme } from '@/theme';
 import { startOfDayMs } from '@/utils/date';
@@ -79,7 +79,7 @@ export default function MessagesScreen() {
   // Separate immediate chip feedback from concurrent list updates to keep chip taps non-blocking.
   const [selectedFilter, setSelectedFilter] = useState<MessageFilterCategory>(MessageFilterCategory.ALL);
   const [appliedFilter, setAppliedFilter] = useState<MessageFilterCategory>(MessageFilterCategory.ALL);
-  const [pageSize, setPageSize] = useState(INITIAL_THREAD_PAGE_SIZE);
+  const [pageSize, setPageSize] = useState(appConfig.db.threadsPageSize);
   const [isFilterPending, startFilterTransition] = useTransition();
 
   const [search, setSearch] = useState('');
@@ -174,7 +174,7 @@ export default function MessagesScreen() {
       if (nextFilter === appliedFilter) return;
       startFilterTransition(() => {
         setAppliedFilter(nextFilter);
-        setPageSize(INITIAL_THREAD_PAGE_SIZE);
+        setPageSize(appConfig.db.threadsPageSize);
       });
     },
     [appliedFilter, startFilterTransition]
@@ -182,7 +182,7 @@ export default function MessagesScreen() {
 
   const handleLoadMore = useCallback(() => {
     if (!hasMore || isLoading || isLoadingMore) return;
-    setPageSize((prev) => prev + THREAD_PAGE_STEP);
+    setPageSize((prev) => prev + appConfig.db.threadsPageSize);
   }, [hasMore, isLoading, isLoadingMore]);
 
   const handlePullRefresh = useCallback(async () => {
@@ -190,7 +190,11 @@ export default function MessagesScreen() {
     try {
       await drainPendingQueue();
       if (perms?.readSms) {
-        await runHistoricalBackfill(7, undefined, 250);
+        await runHistoricalBackfill(
+          appConfig.services.recentBackfillDays,
+          undefined,
+          appConfig.services.recentBackfillLimit
+        );
       }
       bumpDataVersion();
     } finally {
@@ -207,7 +211,7 @@ export default function MessagesScreen() {
     setSyncDone(false);
     setSyncVisible(true);
     try {
-      await runHistoricalBackfill(180, (processed, total) => {
+      await runHistoricalBackfill(appConfig.services.defaultBackfillDays, (processed, total) => {
         if (total > 0) setSyncProgress((processed / total) * 100);
       });
       setInitialBackfillDone(Date.now());
@@ -408,7 +412,7 @@ export default function MessagesScreen() {
             value={search}
             onChangeText={(nextText) => {
               setSearch(nextText);
-              setPageSize(INITIAL_THREAD_PAGE_SIZE);
+              setPageSize(appConfig.db.threadsPageSize);
             }}
             placeholder={
               appliedFilter === 'fav'
@@ -422,7 +426,7 @@ export default function MessagesScreen() {
             <Pressable
               onPress={() => {
                 setSearch('');
-                setPageSize(INITIAL_THREAD_PAGE_SIZE);
+                setPageSize(appConfig.db.threadsPageSize);
               }}
               hitSlop={8}>
               <X size={15} color={theme.colors.textMuted} />

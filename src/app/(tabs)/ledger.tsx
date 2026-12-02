@@ -1,37 +1,37 @@
 import * as Haptics from 'expo-haptics';
 import {
-  Calendar,
-  Clock,
-  Search,
-  SlidersHorizontal,
-  X
+    Calendar,
+    Clock,
+    Search,
+    SlidersHorizontal,
+    X
 } from 'lucide-react-native';
 import {
-  useCallback,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useState,
-  useTransition
+    useCallback,
+    useDeferredValue,
+    useEffect,
+    useMemo,
+    useState,
+    useTransition
 } from 'react';
 
 import {
-  FlatList,
-  Pressable,
-  ScrollView,
-  TextInput,
-  View
+    FlatList,
+    Pressable,
+    ScrollView,
+    TextInput,
+    View
 } from 'react-native';
 
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
-  AppText,
-  CalendarSpendModal,
-  QuickPresetsModal,
-  Sheet,
-  TransactionDetailSheet,
-  TransactionRow
+    AppText,
+    CalendarSpendModal,
+    QuickPresetsModal,
+    Sheet,
+    TransactionDetailSheet,
+    TransactionRow
 } from '@/components';
 
 import { FilterComponent } from '@/components/filter/FilterComponent';
@@ -39,25 +39,24 @@ import { DateSection, LedgerFeedSectionList } from '@/components/Ledger/LedgerFe
 import { LedgerInsightsView } from '@/components/Ledger/LedgerInsightsView';
 
 import {
-  INITIAL_LEDGER_PAGE_SIZE,
-  LEDGER_PAGE_STEP,
-  type MerchantSummary,
-  type RecurringSubscriptionItem,
-  type SpendChannelBreakdownItem,
-  type TransactionDetailItem,
-  useLiveLedgerFeed,
-  useLiveLedgerInsights
+    type MerchantSummary,
+    type RecurringSubscriptionItem,
+    type SpendChannelBreakdownItem,
+    type TransactionDetailItem,
+    useLiveLedgerFeed,
+    useLiveLedgerInsights
 } from '@/db';
 
+import { appConfig } from '@/config';
 import { PRESET_LABEL } from '@/shared/constants';
 import { useFilterStore } from '@/store';
 import { useTheme } from '@/theme';
 import { formatCurrency } from '@/utils/currency';
 
 import {
-  formatShortDate,
-  resolveDateRange,
-  startOfDayMs
+    formatShortDate,
+    resolveDateRange,
+    startOfDayMs
 } from '@/utils/date';
 
 type InsightsDrawerSource =
@@ -94,7 +93,7 @@ export default function LedgerScreen() {
   const [appliedTab, setAppliedTab] = useState<'feed' | 'insights'>('feed');
   const [isTabPending, startTabTransition] = useTransition();
 
-  const [pageSize, setPageSize] = useState(INITIAL_LEDGER_PAGE_SIZE);
+  const [pageSize, setPageSize] = useState(appConfig.db.transactionsPageSize);
   const [selectedTxn, setSelectedTxn] = useState<TransactionDetailItem | null>(null);
   const [drawerSource, setDrawerSource] = useState<InsightsDrawerSource | null>(null);
   const [pausedDrawer, setPausedDrawer] = useState<InsightsDrawerSource | null>(null);
@@ -130,7 +129,7 @@ export default function LedgerScreen() {
   ].join('|');
 
   useEffect(() => {
-    setPageSize(INITIAL_LEDGER_PAGE_SIZE);
+    setPageSize(appConfig.db.transactionsPageSize);
   }, [filterListKey]);
 
   const {
@@ -286,7 +285,7 @@ export default function LedgerScreen() {
 
   const handleLoadMore = useCallback(() => {
     if (!hasMore || isLoading || isLoadingMore) return;
-    setPageSize((prev) => prev + LEDGER_PAGE_STEP);
+    setPageSize((prev) => prev + appConfig.db.transactionsPageStep);
   }, [hasMore, isLoading, isLoadingMore]);
 
   return (

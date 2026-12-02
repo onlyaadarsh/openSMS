@@ -1,6 +1,8 @@
 import type { ParsedTransaction, PaymentMethod, TransactionType } from './types';
+import { appConfig } from '../config';
+import { PARSER_CONFIG } from '../config/parser/parser.config';
 
-export const DEDUP_WINDOW_MS = 120_000;
+export const DEDUP_WINDOW_MS = PARSER_CONFIG.deduplicationWindowMs;
 
 export interface ExistingTransactionCandidate {
   id: number;
@@ -21,8 +23,9 @@ export interface DuplicateMatch {
 export function findDuplicateTransaction(
   incoming: ParsedTransaction,
   candidates: ExistingTransactionCandidate[],
-  windowMs = DEDUP_WINDOW_MS
+  windowMs = appConfig.parser.deduplicationWindowMs
 ): DuplicateMatch | null {
+  const amountTolerance = appConfig.parser.deduplicationAmountTolerance;
   const incomingRef = incoming.referenceId?.trim().toLowerCase();
 
   // 1. Prefer exact UPI/UTR reference ID match when available
@@ -33,7 +36,7 @@ export function findDuplicateTransaction(
         candidateRef &&
         candidateRef === incomingRef &&
         candidate.type === incoming.type &&
-        Math.abs(candidate.amount - incoming.amount) < 0.01
+        Math.abs(candidate.amount - incoming.amount) < amountTolerance
       ) {
         return {
           matchedTransaction: candidate,
@@ -47,7 +50,7 @@ export function findDuplicateTransaction(
   for (const candidate of candidates) {
     if (
       candidate.type === incoming.type &&
-      Math.abs(candidate.amount - incoming.amount) < 0.01 &&
+      Math.abs(candidate.amount - incoming.amount) < amountTolerance &&
       Math.abs(candidate.timestamp - incoming.timestamp) <= windowMs
     ) {
       return {
@@ -60,13 +63,6 @@ export function findDuplicateTransaction(
   return null;
 }
 
-const GENERIC_MERCHANT_NAMES = new Set([
-  'unknown merchant',
-  'upi / card payment',
-  'bank credit',
-  'miscellaneous',
-]);
-
 export function computeEnrichmentPatch(
   existing: ExistingTransactionCandidate,
   incoming: ParsedTransaction,
@@ -77,6 +73,9 @@ export function computeEnrichmentPatch(
   paymentMethod: PaymentMethod;
   merchant: string;
 }> {
+  const genericMerchantNames = new Set(
+    appConfig.parser.genericMerchantNames.map((name) => name.toLowerCase())
+  );
   const patch: Partial<{
     referenceId: string;
     accountId: number;
@@ -94,8 +93,8 @@ export function computeEnrichmentPatch(
     patch.paymentMethod = incoming.paymentMethod;
   }
   if (
-    GENERIC_MERCHANT_NAMES.has(existing.merchant.toLowerCase()) &&
-    !GENERIC_MERCHANT_NAMES.has(incoming.merchant.toLowerCase())
+    genericMerchantNames.has(existing.merchant.toLowerCase()) &&
+    !genericMerchantNames.has(incoming.merchant.toLowerCase())
   ) {
     patch.merchant = incoming.merchant;
   }

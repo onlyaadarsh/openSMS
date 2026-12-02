@@ -1,41 +1,42 @@
-// src/store/useConfigStore.ts
 import { create } from 'zustand';
-import { AppConfig, DeepPartial } from '../config/defaults';
-import {
-  applyLocalConfigOverrides,
-  fetchAndMergeRemoteConfig,
-  getCurrentConfig,
-  resetRemoteConfig,
-} from '../config/remoteConfig';
 
-const REMOTE_CONFIG_URL = 'https://api.yourdomain.com/v1/opensms/config';
+import type { AppConfig, DeepPartial } from '../config/defaults';
+import {
+    applyLocalConfigOverrides,
+    getCurrentConfig,
+    initializeConfig,
+    resetRemoteConfig,
+} from '../config/remoteConfig';
 
 interface ConfigStoreState {
   config: AppConfig;
   isSyncing: boolean;
+  isHydrated: boolean;
   syncConfig: () => Promise<void>;
-  overrideLocally: (overrides: DeepPartial<AppConfig>) => void;
-  resetConfig: () => void;
+  overrideLocally: (overrides: DeepPartial<AppConfig>) => Promise<void>;
+  resetConfig: () => Promise<void>;
 }
 
 export const useConfigStore = create<ConfigStoreState>((set, get) => ({
   config: getCurrentConfig(),
   isSyncing: false,
+  isHydrated: false,
 
   syncConfig: async () => {
     if (get().isSyncing) return;
     set({ isSyncing: true });
-    const updated = await fetchAndMergeRemoteConfig(REMOTE_CONFIG_URL);
-    set({ config: updated, isSyncing: false });
+    try {
+      set({ config: await initializeConfig() });
+    } finally {
+      set({ isSyncing: false, isHydrated: true });
+    }
   },
 
-  overrideLocally: (overrides) => {
-    const updated = applyLocalConfigOverrides(overrides);
-    set({ config: updated });
+  overrideLocally: async (overrides) => {
+    set({ config: await applyLocalConfigOverrides(overrides) });
   },
 
-  resetConfig: () => {
-    const restored = resetRemoteConfig();
-    set({ config: restored });
+  resetConfig: async () => {
+    set({ config: await resetRemoteConfig() });
   },
 }));

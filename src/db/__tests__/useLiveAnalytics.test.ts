@@ -22,6 +22,7 @@ vi.mock('drizzle-orm/expo-sqlite', () => ({
   useLiveQuery: vi.fn(() => ({ data: [], updatedAt: undefined })),
 }));
 
+import { applyLocalConfigOverrides, resetRemoteConfig } from '../../config/remoteConfig';
 import {
   buildDashboardSummaryFromWindow,
   buildLedgerInsights,
@@ -131,6 +132,39 @@ describe('buildDashboardSummaryFromWindow', () => {
 });
 
 describe('buildLedgerInsights & buildRichLedgerInsights', () => {
+  it('uses the configured merchant pattern to identify known subscriptions', async () => {
+    await resetRemoteConfig();
+    const now = new Date(2026, 10, 25, 12, 0, 0).getTime();
+    const row = {
+      id: 1,
+      merchant: 'ConfigCo',
+      amount: 499,
+      type: 'debit' as const,
+      timestamp: now,
+      categoryId: 1,
+      categoryName: 'Food',
+      categoryColor: '#10B981',
+    };
+
+    try {
+      expect(
+        buildRichLedgerInsights([row], [{ id: 1, name: 'Food', color: '#10B981' }], { now })
+          .insights.recurringSubscriptions
+      ).toHaveLength(0);
+
+      await applyLocalConfigOverrides({
+        analytics: { knownSubscriptionMerchantPattern: '\\bconfigco\\b' },
+      });
+
+      expect(
+        buildRichLedgerInsights([row], [{ id: 1, name: 'Food', color: '#10B981' }], { now })
+          .insights.recurringSubscriptions
+      ).toMatchObject([{ merchant: 'ConfigCo', categoryName: 'Subscriptions' }]);
+    } finally {
+      await resetRemoteConfig();
+    }
+  });
+
   it('analyzes valid subscriptions via Subscriptions category, AutoPay mandates, and multi-month cadence while excluding irregular/discretionary charges', () => {
     const now = new Date(2026, 10, 25, 12, 0, 0).getTime(); // Nov 25, 2026
     const oct15 = new Date(2026, 9, 15, 10, 0, 0).getTime();
