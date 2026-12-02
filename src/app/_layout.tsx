@@ -27,7 +27,6 @@ import {
     syncPendingNativeEvents,
 } from '@/services';
 import { DEFAULT_NOTIFICATION_PREFERENCES, useAppStore, useThemeStore } from '@/store';
-import { appConfig } from '@/config';
 import { useConfigStore } from '@/store/useConfigStore';
 import { AppThemeProvider, useTheme } from '@/theme';
 import migrations from '@drizzle/migrations';
