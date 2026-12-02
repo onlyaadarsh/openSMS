@@ -1,6 +1,7 @@
 import { requireNativeModule } from 'expo';
 import { Linking, type Permission, PermissionsAndroid, Platform } from 'react-native';
 
+import { appConfig } from '@/config';
 import {
   type BatchIngestSummary,
   deleteMessagesByIds,
@@ -42,7 +43,6 @@ export interface BridgePermissionState {
   sendSms: boolean;
   readContacts: boolean;
   postNotifications: boolean;
-  notificationAccess: boolean;
   neverAskAgain?: boolean;
   notificationNeverAskAgain?: boolean;
 }
@@ -98,32 +98,11 @@ export function isNativeBridgeAvailable(): boolean {
 }
 
 export function normalizeNativePayload(payload: NativeIncomingMessagePayload): RawInputMessage {
-  if (payload.source === 'notification') {
-    const title = (payload.title ?? payload.sender ?? '').trim();
-    const text = (payload.text ?? payload.body ?? '').trim();
-    const combinedBody =
-      title && text && !text.toLowerCase().includes(title.toLowerCase())
-        ? `${title}: ${text}`
-        : text || title;
-
-    return {
-      source: 'notification',
-      sender: title || payload.packageName || 'Alert',
-      body: combinedBody,
-      receivedAt: payload.postTime ?? payload.receivedAt ?? Date.now(),
-      packageName: payload.packageName ?? undefined,
-      direction: payload.direction ?? 'inbound',
-      isRead: payload.isRead ?? false,
-      deliveryStatus: payload.deliveryStatus ?? 'received',
-    };
-  }
-
   return {
-    source: payload.source === 'mms' ? 'mms' : 'sms',
+    source: payload.source,
     sender: (payload.originatingAddress ?? payload.sender ?? 'SMS').trim(),
     body: (payload.messageBody ?? payload.body ?? '').trim(),
     receivedAt: payload.timestampMillis ?? payload.receivedAt ?? Date.now(),
-    packageName: undefined,
     direction: payload.direction ?? 'inbound',
     isRead: payload.isRead ?? false,
     deliveryStatus: payload.deliveryStatus ?? 'received',
@@ -150,7 +129,6 @@ export async function getNativePermissionState(): Promise<BridgePermissionState>
       sendSms: false,
       readContacts: false,
       postNotifications: false,
-      notificationAccess: false,
     };
   }
 
@@ -160,7 +138,6 @@ export async function getNativePermissionState(): Promise<BridgePermissionState>
   let readContacts = false;
   let postNotifications = !isAndroidApi33Plus();
   let defaultSmsApp = false;
-  let notificationAccess = false;
 
   try {
     [readSms, receiveSms, sendSms, readContacts] = await Promise.all([
@@ -189,12 +166,6 @@ export async function getNativePermissionState(): Promise<BridgePermissionState>
     defaultSmsApp = false;
   }
 
-  try {
-    notificationAccess = Boolean(mod.isNotificationAccessEnabled());
-  } catch {
-    notificationAccess = false;
-  }
-
   return {
     nativeAvailable: true,
     defaultSmsApp,
@@ -203,7 +174,6 @@ export async function getNativePermissionState(): Promise<BridgePermissionState>
     sendSms,
     readContacts,
     postNotifications,
-    notificationAccess,
   };
 }
 
@@ -312,19 +282,6 @@ export async function openAndroidAppNotificationSettings(): Promise<boolean> {
   }
 }
 
-export async function openAndroidNotificationAccessSettings(): Promise<boolean> {
-  const mod = getAndroidIngestModule();
-  if (!mod) {
-    return false;
-  }
-  try {
-    mod.openNotificationAccessSettings();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function runPipelineBatch(
   messages: RawInputMessage[],
   onProgress?: (processed: number, total: number) => void,
@@ -360,8 +317,8 @@ async function runPipelineBatch(
 
     onProgress?.(i + 1, valid.length);
 
-    if ((i + 1) % 15 === 0) {
-      if ((i + 1) % 45 === 0) {
+    if ((i + 1) % appConfig.services.pipelineYieldInterval === 0) {
+      if ((i + 1) % appConfig.services.pipelineProgressInterval === 0) {
         onChunkCommitted?.();
       }
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -390,7 +347,9 @@ export async function drainPendingQueue(): Promise<BatchIngestSummary> {
     if (!pending || pending.length === 0) {
       return { ...EMPTY_SUMMARY };
     }
-    const normalized = pending.map(normalizeNativePayload);
+    const normalized = pending
+      .filter((payload) => payload.source === 'sms' || payload.source === 'mms')
+      .map(normalizeNativePayload);
     return serializeIngestion(() => runPipelineBatch(normalized));
   } catch {
     return { ...EMPTY_SUMMARY };
@@ -404,9 +363,9 @@ export const syncPendingNativeEvents = drainPendingQueue;
  * providers (inbox & sent) so Google Messages history and openSMS stay in sync.
  */
 export async function runHistoricalBackfill(
-  days = 180,
+  days = appConfig.services.defaultBackfillDays,
   onProgress?: (processed: number, total: number) => void,
-  limit = 2500,
+  limit = appConfig.services.defaultBackfillLimit,
   onChunkCommitted?: () => void
 ): Promise<BatchIngestSummary> {
   const mod = getAndroidIngestModule();
@@ -414,7 +373,10 @@ export async function runHistoricalBackfill(
     return { ...EMPTY_SUMMARY };
   }
 
-  const clampedDays = Math.max(1, Math.min(365, Math.round(days)));
+  const clampedDays = Math.max(
+    appConfig.services.minimumBackfillDays,
+    Math.min(appConfig.services.maximumBackfillDays, Math.round(days))
+  );
   const sinceTimestamp = Date.now() - clampedDays * 86_400_000;
 
   const historical = await mod.getHistoricalSms(sinceTimestamp, limit);
@@ -432,14 +394,14 @@ let scheduledDeepSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
  * Progressive silent background sync:
- *  1) Immediately imports the last 30 days so Messages & Analytics populate quickly.
- *  2) Schedules the full 180-day history backfill in the background without blocking UI.
+ *  1) Immediately imports the configured quick-sync period so Messages & Analytics populate quickly.
+ *  2) Schedules the deeper history backfill in the background without blocking UI.
  */
 export function startBackgroundProgressiveSync(params: {
   onDataUpdated: () => void;
   onComplete: (timestamp: number) => void;
-  onPhaseChange?: (syncing: boolean, phase: 'idle' | 'quick_30d' | 'deep_180d') => void;
-  deepDays?: 90 | 180 | 365;
+  onPhaseChange?: (syncing: boolean, phase: 'idle' | 'quick_sync' | 'deep_sync') => void;
+  deepDays?: number;
 }): Promise<void> {
   if (activeProgressiveSync) {
     return activeProgressiveSync;
@@ -450,12 +412,17 @@ export function startBackgroundProgressiveSync(params: {
     return Promise.resolve();
   }
 
-  const deepDays = params.deepDays ?? 180;
+  const deepDays = params.deepDays ?? appConfig.services.deepBackfillDays;
 
   activeProgressiveSync = (async () => {
     try {
-      params.onPhaseChange?.(true, 'quick_30d');
-      await runHistoricalBackfill(30, undefined, 600, params.onDataUpdated);
+      params.onPhaseChange?.(true, 'quick_sync');
+      await runHistoricalBackfill(
+        appConfig.services.quickBackfillDays,
+        undefined,
+        appConfig.services.quickBackfillLimit,
+        params.onDataUpdated
+      );
       params.onDataUpdated();
 
       if (scheduledDeepSyncTimer) {
@@ -465,15 +432,20 @@ export function startBackgroundProgressiveSync(params: {
         scheduledDeepSyncTimer = setTimeout(async () => {
           scheduledDeepSyncTimer = null;
           try {
-            params.onPhaseChange?.(true, 'deep_180d');
-            await runHistoricalBackfill(deepDays, undefined, 2500, params.onDataUpdated);
+            params.onPhaseChange?.(true, 'deep_sync');
+            await runHistoricalBackfill(
+              deepDays,
+              undefined,
+              appConfig.services.deepBackfillLimit,
+              params.onDataUpdated
+            );
             params.onComplete(Date.now());
             params.onDataUpdated();
           } finally {
             params.onPhaseChange?.(false, 'idle');
             resolve();
           }
-        }, 1200);
+        }, appConfig.services.deepBackfillDelayMs);
       });
     } catch {
       params.onPhaseChange?.(false, 'idle');

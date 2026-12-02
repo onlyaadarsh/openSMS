@@ -1,16 +1,17 @@
 import { create } from 'zustand';
 
 export type DateRangePreset = 'all' | '7d' | '30d' | 'this_month' | 'last_month';
+export type FilterType = 'all' | 'debit' | 'credit';
 
 interface FilterStoreState {
   search: string;
-  type: 'all' | 'debit' | 'credit';
+  type: FilterType;
   categoryId: number | null;
   accountId: number | null;
   datePreset: DateRangePreset;
   includeExcluded: boolean;
   setSearch: (search: string) => void;
-  setType: (type: 'all' | 'debit' | 'credit') => void;
+  setType: (type: FilterType) => void;
   setCategoryId: (categoryId: number | null) => void;
   setAccountId: (accountId: number | null) => void;
   setDatePreset: (datePreset: DateRangePreset) => void;
@@ -23,7 +24,7 @@ export const useFilterStore = create<FilterStoreState>()((set) => ({
   type: 'all',
   categoryId: null,
   accountId: null,
-  datePreset: 'this_month',
+  datePreset: 'all',
   includeExcluded: true,
   setSearch: (search) => set({ search }),
   setType: (type) => set({ type }),

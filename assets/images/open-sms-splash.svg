@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1920" width="1080" height="1920">
+  <defs>
+    <mask id="splashBubbleCutout">
+      <rect width="512" height="512" fill="#FFFFFF" />
+      <polygon points="120.04,386.04 218.00,288.08 274.00,344.08 434.04,184.04 385.96,135.96 274.00,247.92 218.00,191.92 71.96,337.96" fill="#000000" />
+    </mask>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1080" height="1920" fill="#0F1216" />
+
+  <!-- Centered Logo Mark (scaled 0.86 -> ~440px, centered at x=540, y=790) -->
+  <g transform="translate(320, 570) scale(0.86)">
+    <path
+      d="M 323.52 407.65 A 166.00 166.00 0 1 1 405.20 328.77 L 416.00 412.00 Z M 316.41 352.68 A 114.00 114.00 0 1 1 350.51 319.75 L 362.00 360.00 Z"
+      fill="#FFFFFF"
+      fill-rule="evenodd"
+      mask="url(#splashBubbleCutout)"
+    />
+    <polygon points="110.14,376.14 218.00,268.28 274.00,324.28 424.14,174.14 395.86,145.86 274.00,267.72 218.00,211.72 81.86,347.86" fill="#0FA968" />
+  </g>
+
+  <!-- App Name: openSMS -->
+  <text
+    x="540"
+    y="1105"
+    text-anchor="middle"
+    fill="#FFFFFF"
+    font-family="'Google Sans', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+    font-size="94"
+    font-weight="600"
+    letter-spacing="-1.5"
+  >openSMS</text>
+
+  <!-- Footer: Built by BillionLogic -->
+  <text
+    x="540"
+    y="1790"
+    text-anchor="middle"
+    font-family="'Google Sans', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+    font-size="34"
+    letter-spacing="0.4"
+  >
+    <tspan fill="#7D8590" font-weight="400">Built by </tspan>
+    <tspan fill="#FFFFFF" font-weight="600">BillionLogic</tspan>
+  </text>
+</svg>

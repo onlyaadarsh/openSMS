@@ -24,6 +24,7 @@ import {
   View,
 } from 'react-native';
 
+import { appConfig } from '@/config';
 import { type DeviceContactEntry, useContactDirectory, useSimCards } from '@/services';
 import { useTheme } from '@/theme';
 
@@ -57,14 +58,6 @@ interface MessageComposerProps {
   placeholder?: string;
   onSend: () => void;
 }
-
-const QUICK_SNIPPETS = [
-  'On my way',
-  'Will call you back shortly',
-  'Reached safely',
-  'Sent via UPI, please confirm',
-  'Please share details',
-];
 
 export function MessageComposer({
   value,
@@ -105,12 +98,12 @@ export function MessageComposer({
   const filteredContacts = useMemo(() => {
     if (!drawerOpen || drawerMode !== 'contacts') return [];
     const q = contactQuery.trim().toLowerCase();
-    if (!q) return contacts.slice(0, 30);
+    if (!q) return contacts.slice(0, appConfig.ui.messageComposerContactLimit);
     return contacts
       .filter(
         (c) => c.name.toLowerCase().includes(q) || c.phoneNumber.toLowerCase().includes(q)
       )
-      .slice(0, 30);
+      .slice(0, appConfig.ui.messageComposerContactLimit);
   }, [contacts, contactQuery, drawerOpen, drawerMode]);
 
   const handlePickImage = async () => {
@@ -527,7 +520,7 @@ export function MessageComposer({
           </View>
         ) : (
           <View className="gap-2">
-            {QUICK_SNIPPETS.map((snippet) => (
+            {appConfig.ui.quickReplySnippets.map((snippet) => (
               <Pressable
                 key={snippet}
                 onPress={() => handleSelectSnippet(snippet)}

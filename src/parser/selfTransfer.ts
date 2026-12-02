@@ -1,15 +1,8 @@
 import type { TransactionType } from './types';
+import { appConfig } from '../config';
+import { getParserRules } from './configRules';
 
 export type SelfTransferStatus = 'none' | 'suspected' | 'confirmed' | 'not_self_transfer';
-
-const CONFIRMED_SELF_TRANSFER_RE =
-  /\b(?:self\s*transfer|to\s+self|self\s*a\/c|own\s+account|internal\s+transfer|wallet\s+load|update\s+from\s+cred\s+wallet|cred\s+wallet)\b/i;
-
-const SUSPECTED_SELF_TRANSFER_RE =
-  /(?:^acct\s+[*xX]*\d{3,4}$|&\s*acct\s+[*xX]*\d{3,4}\s+credited|\blinked\s+to\s+mobile\b|\blendenclub\b|\bgroww\s+withdraw\b|\btrf\s+to\s+[a-z0-9 ]{2,24}\b|\b(?:neft|imps|rtgs)\b[^.\n]{0,60}\b(?:to|from)\s+(?:a\/c|acct|account)\b)/i;
-
-const EXTERNAL_NON_SELF_RE =
-  /\b(?:refund(?:ed)?|cashback|salary|payroll|stipend|dividend|monthly\s+interest|interest\s+credited|cred\s*club|dreamplug|credpay|credit\s*card\s+(?:payment|repayment)|towards\s+your\s+[a-z0-9 ]*?credit\s*card|swiggy|zomato|amazon|flipkart|uber|ola|netflix|spotify)\b/i;
 
 /**
  * Evaluates a single transaction's merchant, SMS body, and category to determine
@@ -24,16 +17,17 @@ export function classifySelfTransferHeuristic(params: {
 }): Exclude<SelfTransferStatus, 'not_self_transfer'> {
   const haystack = `${params.merchant} ${params.body ?? ''}`.trim();
   const catLower = (params.categoryName ?? '').toLowerCase();
+  const rules = getParserRules();
 
-  if (EXTERNAL_NON_SELF_RE.test(haystack)) {
+  if (rules.externalNonSelfTransfer.test(haystack)) {
     return 'none';
   }
 
-  if (CONFIRMED_SELF_TRANSFER_RE.test(haystack)) {
+  if (rules.confirmedSelfTransfer.test(haystack)) {
     return 'confirmed';
   }
 
-  if (catLower === 'transfer' || SUSPECTED_SELF_TRANSFER_RE.test(haystack)) {
+  if (catLower === 'transfer' || rules.suspectedSelfTransfer.test(haystack)) {
     return 'suspected';
   }
 
@@ -52,9 +46,6 @@ export interface SelfTransferPairCandidate {
   rawBody?: string | null;
   selfTransferStatus?: SelfTransferStatus;
 }
-
-const PAIR_CONFIRMED_WINDOW_MS = 6 * 60 * 60 * 1000; // 6 hours
-const PAIR_SUSPECTED_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 /**
  * Scans a list of transactions for matching Debit + Credit pairs of the same amount
@@ -76,24 +67,27 @@ export function findPairedSelfTransfers(items: SelfTransferPairCandidate[]): {
     .sort((a, b) => a.timestamp - b.timestamp);
 
   const usedCreditIds = new Set<number>();
+  const rules = getParserRules();
+  const { selfTransferConfirmedWindowMs, selfTransferSuspectedWindowMs, selfTransferAmountTolerance } =
+    appConfig.parser;
 
   for (const d of debits) {
     const dText = `${d.merchant} ${d.rawBody ?? ''}`;
-    if (EXTERNAL_NON_SELF_RE.test(dText)) continue;
+    if (rules.externalNonSelfTransfer.test(dText)) continue;
 
     for (const c of credits) {
       if (usedCreditIds.has(c.id)) continue;
       const diffMs = Math.abs(c.timestamp - d.timestamp);
-      if (diffMs > PAIR_SUSPECTED_WINDOW_MS) continue;
-      if (Math.abs(c.amount - d.amount) > 1) continue;
+      if (diffMs > selfTransferSuspectedWindowMs) continue;
+      if (Math.abs(c.amount - d.amount) > selfTransferAmountTolerance) continue;
 
       const cText = `${c.merchant} ${c.rawBody ?? ''}`;
-      if (EXTERNAL_NON_SELF_RE.test(cText)) continue;
+      if (rules.externalNonSelfTransfer.test(cText)) continue;
 
       const distinctAccounts =
         d.accountId !== null && c.accountId !== null && d.accountId !== c.accountId;
 
-      if (distinctAccounts && diffMs <= PAIR_CONFIRMED_WINDOW_MS) {
+      if (distinctAccounts && diffMs <= selfTransferConfirmedWindowMs) {
         confirmedIds.add(d.id);
         confirmedIds.add(c.id);
         usedCreditIds.add(c.id);

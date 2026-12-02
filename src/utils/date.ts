@@ -1,3 +1,5 @@
+import { DateRangePreset } from "@/store";
+
 const MONTHS_SHORT = [
   'Jan',
   'Feb',
@@ -86,4 +88,27 @@ export function formatMonthYear(date = new Date()): string {
 
 export function isWithinMinutes(timestamp: number, minutes: number, now = Date.now()): boolean {
   return now - timestamp <= minutes * 60_000;
+}
+
+export function formatThreadTime(ts: number, todayStart: number): string {
+  if (ts >= todayStart) return formatTimeOnly(ts);
+  if (ts >= todayStart - 86_400_000) return 'Yesterday';
+  return formatShortDate(ts);
+}
+
+
+export function resolveDateRange(preset: DateRangePreset): { start: number | null; end: number | null } {
+  const now = Date.now();
+  switch (preset) {
+    case '7d':
+      return { start: daysAgoMs(7, now), end: now };
+    case '30d':
+      return { start: daysAgoMs(30, now), end: now };
+    case 'this_month':
+      return { start: startOfMonthMs(new Date(now)), end: endOfMonthMs(new Date(now)) };
+    case 'last_month':
+      return previousMonthRangeMs(new Date(now));
+    default:
+      return { start: null, end: null };
+  }
 }

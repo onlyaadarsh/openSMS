@@ -1,18 +1,14 @@
 export type NativeIncomingMessagePayload = {
-  source: 'sms' | 'mms' | 'notification';
+  source: 'sms' | 'mms';
   sender?: string;
   originatingAddress?: string;
   body?: string;
   messageBody?: string;
   receivedAt?: number;
   timestampMillis?: number;
-  postTime?: number;
   direction?: 'inbound' | 'outbound';
   isRead?: boolean;
   deliveryStatus?: 'received' | 'sending' | 'sent' | 'delivered' | 'failed';
-  packageName?: string | null;
-  title?: string;
-  text?: string;
   mediaUri?: string | null;
   mediaMimeType?: string | null;
   systemSmsId?: string | null;

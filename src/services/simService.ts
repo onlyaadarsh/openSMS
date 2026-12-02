@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useAppStore } from '@/store';
+import { appConfig } from '@/config';
 
 import {
   getAvailableSimCards,
@@ -42,7 +43,7 @@ export function formatSimBadgeLabel(
   const shortCarrier = (sim.carrierName || sim.displayName || '')
     .trim()
     .split(/[\s\-_]+/)[0]
-    ?.slice(0, 6);
+    ?.slice(0, appConfig.ui.simCarrierLabelMaxLength);
   if (shortCarrier) {
     return `${sim.slotIndex} · ${shortCarrier}`;
   }

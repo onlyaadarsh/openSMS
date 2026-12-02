@@ -1,6 +1,12 @@
 import type { AccountType, PaymentMethod, TransactionType } from './types';
+import { appConfig } from '../config';
+import { PARSER_CONFIG } from '../config/parser/parser.config';
 
-export const FALLBACK_MERCHANT = 'Miscellaneous';
+export const FALLBACK_MERCHANT = PARSER_CONFIG.fallbackMerchantName;
+
+export function getFallbackMerchant(): string {
+  return appConfig.parser.fallbackMerchantName;
+}
 
 const PAYLATER_DEBIT_PATTERN =
   /\b(?:availing|availed|using|used)\s+(?:pay\s*later|bnpl|credit\s*line)\s+credit\b/i;
@@ -235,7 +241,7 @@ export function cleanMerchantName(raw: string): string {
   const kotakUpiMatch = trimmedRaw.match(/^UPI-K-\d+-([A-Za-z0-9._&-]+)$/i);
   if (kotakUpiMatch?.[1]) {
     if (kotakUpiMatch[1].length <= 3) {
-      return FALLBACK_MERCHANT;
+      return getFallbackMerchant();
     }
     trimmedRaw = kotakUpiMatch[1];
   } else {
@@ -265,7 +271,7 @@ export function cleanMerchantName(raw: string): string {
     INVALID_MERCHANT_PATTERN.test(cleaned) ||
     /^(?:your|account|a\/c|acct|card|bank|rs|inr|₹|\d+)$/i.test(cleaned)
   ) {
-    return FALLBACK_MERCHANT;
+    return getFallbackMerchant();
   }
 
   // Strip Spaceship domain random order codes like "SPACESHIP.COM* BFERYY PHOENIX US" -> "Spaceship"
@@ -333,11 +339,11 @@ export function extractGenericMerchant(body: string, type: TransactionType): str
     const rawGroup = match?.[2] ?? match?.[1];
     if (rawGroup) {
       const candidate = cleanMerchantName(rawGroup);
-      if (candidate !== FALLBACK_MERCHANT) {
+      if (candidate !== getFallbackMerchant()) {
         return candidate;
       }
     }
   }
 
-  return FALLBACK_MERCHANT;
+  return getFallbackMerchant();
 }

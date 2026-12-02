@@ -1,0 +1,16 @@
+export const SERVICES_CONFIG = {
+  pipelineYieldInterval: 15,
+  pipelineProgressInterval: 45,
+  defaultBackfillDays: 180,
+  minimumBackfillDays: 1,
+  maximumBackfillDays: 365,
+  defaultBackfillLimit: 2500,
+  quickBackfillDays: 30,
+  quickBackfillLimit: 600,
+  deepBackfillDays: 180,
+  deepBackfillLimit: 2500,
+  deepBackfillDelayMs: 1200,
+  recentBackfillDays: 7,
+  recentBackfillLimit: 250,
+  manualBackfillDayOptions: [90, 180, 365],
+};

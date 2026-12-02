@@ -30,20 +30,6 @@ class AndroidIngestModule : Module() {
 
   private var pendingDefaultSmsPromise: Promise? = null
 
-  private fun checkNotificationAccessEnabled(ctx: Context): Boolean {
-    val flat = Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners")
-      ?: return false
-    if (flat.isBlank()) return false
-
-    val targetComponent = ComponentName(ctx, SpendNotificationListener::class.java).flattenToString()
-    return flat.split(':').any { raw ->
-      val trimmed = raw.trim()
-      if (trimmed.isEmpty()) return@any false
-      val parsed = ComponentName.unflattenFromString(trimmed)
-      parsed?.packageName == ctx.packageName || trimmed.equals(targetComponent, ignoreCase = true)
-    }
-  }
-
   private fun hasPermission(ctx: Context, permission: String): Boolean {
     return ContextCompat.checkSelfPermission(ctx, permission) == PackageManager.PERMISSION_GRANTED
   }
@@ -159,10 +145,6 @@ class AndroidIngestModule : Module() {
       }
     }
 
-    Function("isNotificationAccessEnabled") {
-      checkNotificationAccessEnabled(context)
-    }
-
     Function("canPostNotifications") {
       SmsNotificationHelper.hasPostNotificationsPermission(context)
     }
@@ -185,30 +167,6 @@ class AndroidIngestModule : Module() {
           currentActivity.startActivity(intent)
         } else {
           ctx.startActivity(intent.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-        }
-      } catch (_: Throwable) {
-        val fallback = Intent(
-          Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-          Uri.fromParts("package", ctx.packageName, null)
-        ).apply {
-          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        ctx.startActivity(fallback)
-      }
-    }
-
-    Function("openNotificationAccessSettings") {
-      val ctx = context
-      try {
-        val currentActivity = appContext.currentActivity
-        if (currentActivity != null) {
-          currentActivity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        } else {
-          ctx.startActivity(
-            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-          )
         }
       } catch (_: Throwable) {
         val fallback = Intent(

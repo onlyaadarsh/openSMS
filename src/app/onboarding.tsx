@@ -28,6 +28,7 @@ import {
   requestPostNotificationPermission,
   startBackgroundProgressiveSync,
 } from '@/services';
+import { appConfig } from '@/config';
 import { useAppStore } from '@/store';
 import { useTheme } from '@/theme';
 
@@ -52,7 +53,6 @@ export default function OnboardingScreen() {
     sendSms: false,
     readContacts: false,
     postNotifications: false,
-    notificationAccess: false,
   });
 
   const hasAutoPromptedStep2Ref = useRef(false);
@@ -63,7 +63,7 @@ export default function OnboardingScreen() {
       onDataUpdated: bumpDataVersion,
       onComplete: setInitialBackfillDone,
       onPhaseChange: setBackgroundSyncState,
-      deepDays: 180,
+      deepDays: appConfig.services.deepBackfillDays,
     }).catch(() => {});
   }, [bumpDataVersion, setInitialBackfillDone, setBackgroundSyncState]);
 
@@ -547,8 +547,9 @@ export default function OnboardingScreen() {
                   2. Syncs quietly in the background
                 </AppText>
                 <AppText variant="caption" colorRole="secondary" className="mt-0.5 leading-[18px]">
-                  Loads your last 30 days right away so you can start immediately, then finishes the
-                  rest of your 180-day history quietly in the background.
+                  Loads your last {appConfig.services.quickBackfillDays} days right away so you can
+                  start immediately, then finishes the
+                  rest of your {appConfig.services.deepBackfillDays}-day history quietly in the background.
                 </AppText>
               </View>
             </View>

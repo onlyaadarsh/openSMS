@@ -1,6 +1,6 @@
 # Contributing a Bank or UPI Parser Plugin
 
-The parser engine in `src/parser/` has zero React Native or Expo runtime dependencies, making it easy to write, test, and verify new Indian bank SMS or app notification templates.
+The parser engine in `src/parser/` has zero React Native or Expo runtime dependencies, making it easy to write, test, and verify new Indian bank SMS templates.
 
 ---
 
@@ -61,7 +61,7 @@ export const BANK_PARSERS: BankParser[] = [
 
 ## 3. Add Unit Tests & Verify
 
-Add test cases with realistic SMS/notification samples in `src/parser/__tests__/parser.test.ts` (avoid committing real personal account numbers or full personal details—always anonymize digits and names), then run:
+Add test cases with realistic SMS samples in `src/parser/__tests__/parser.test.ts` (avoid committing real personal account numbers or full personal details—always anonymize digits and names), then run:
 
 ```bash
 npm run typecheck

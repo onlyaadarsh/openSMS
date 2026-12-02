@@ -81,7 +81,6 @@ describe('ingestionService safe native guard and payload normalization', () => {
       sendSms: false,
       readContacts: false,
       postNotifications: false,
-      notificationAccess: false,
     });
 
     await expect(drainPendingQueue()).resolves.toEqual({
@@ -118,7 +117,7 @@ describe('ingestionService safe native guard and payload normalization', () => {
     expect(sendRes.errorMessage).toContain('native Android build');
   });
 
-  it('normalizes SMS, MMS, and Notification native payloads accurately', () => {
+  it('normalizes SMS and MMS native payloads accurately', () => {
     const sms = normalizeNativePayload({
       source: 'sms',
       originatingAddress: 'AX-HDFCBK',
@@ -150,21 +149,6 @@ describe('ingestionService safe native guard and payload normalization', () => {
       mediaUri: 'file:///tmp/photo.jpg',
       mediaMimeType: 'image/jpeg',
       systemSmsId: 'mms:12',
-    });
-
-    const notif = normalizeNativePayload({
-      source: 'notification',
-      packageName: 'com.google.android.apps.nbu.paisa.user',
-      title: 'Swiggy',
-      text: 'Paid ₹485.00 via Google Pay',
-      postTime: 1_764_220_050_000,
-    });
-    expect(notif).toMatchObject({
-      source: 'notification',
-      sender: 'Swiggy',
-      body: 'Swiggy: Paid ₹485.00 via Google Pay',
-      receivedAt: 1_764_220_050_000,
-      packageName: 'com.google.android.apps.nbu.paisa.user',
     });
   });
 
