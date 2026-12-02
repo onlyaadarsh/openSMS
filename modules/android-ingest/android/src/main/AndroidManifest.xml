@@ -85,15 +85,5 @@
       </intent-filter>
     </activity>
 
-    <!-- Financial Notification Listener for GPay, PhonePe, Paytm, Bank Apps -->
-    <service
-      android:name="dev.opensms.ingest.SpendNotificationListener"
-      android:label="openSMS Local Spend Listener"
-      android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
-      android:exported="true">
-      <intent-filter>
-        <action android:name="android.service.notification.NotificationListenerService" />
-      </intent-filter>
-    </service>
   </application>
 </manifest>

@@ -12,7 +12,7 @@ expo-env.d.ts
 *.jsbundle
 
 # EAS Build artifacts
-.eas/
+
 build-*.apk
 build-*.aab
 build-*.ipa
@@ -98,5 +98,3 @@ desktop.ini
 *.swp
 *.swo
 *~
-
-/drizzle/*.sql

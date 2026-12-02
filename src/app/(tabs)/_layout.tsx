@@ -11,11 +11,9 @@ import { Platform, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components';
+import { useConfigStore } from '@/store/useConfigStore';
 import { useTheme } from '@/theme';
-
-export const unstable_settings = {
-  anchor: 'index',
-};
+import { useEffect } from 'react';
 
 const TAB_ITEMS = [
   { name: 'index', label: 'Messages', Icon: MessageSquare },
@@ -27,6 +25,12 @@ const TAB_ITEMS = [
 export default function TabsLayout() {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+  const syncConfig = useConfigStore((s) => s.syncConfig);
+
+  // load the config
+  useEffect(() => {
+    syncConfig();
+  }, []);
 
   return (
     <Tabs
@@ -99,6 +103,7 @@ export default function TabsLayout() {
           </View>
         );
       }}>
+
       <Tabs.Screen name="index" options={{ title: 'Messages' }} />
       <Tabs.Screen name="ledger" options={{ title: 'Ledger' }} />
       <Tabs.Screen name="analytics" options={{ title: 'Analytics' }} />

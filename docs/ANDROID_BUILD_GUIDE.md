@@ -6,7 +6,7 @@ This guide covers every workflow for running **openSMS** locally on Android emul
 
 ## 1. Environment & SDK Configuration
 
-Because `modules/android-ingest` implements real Android Kotlin receivers and services (`SmsBroadcastReceiver`, `SpendNotificationListener`, and `content://sms/inbox` backfill queries), native Android compilation uses the following versions configured via `expo-build-properties` in `app.json`:
+Because `modules/android-ingest` implements Android SMS receivers and `content://sms/inbox` backfill queries, native Android compilation uses the following versions configured via `expo-build-properties` in `app.json`:
 
 - **Package ID:** `dev.opensms.app`
 - **`compileSdkVersion`:** `37`
@@ -139,8 +139,7 @@ After installing the Android development or release build on a device/emulator:
 1. Complete the 3-step onboarding and review the built-in **Prominent Disclosure** screen (`src/app/onboarding.tsx`) or revisit **Settings → Permissions & Default SMS** (`src/app/settings/permissions.tsx`).
 2. Set openSMS as your **Default SMS App** (or grant `READ_SMS`, `RECEIVE_SMS`, `SEND_SMS`, and `READ_CONTACTS`).
 3. Tap **Sync Past SMS** to import standard Android SMS & MMS inbox/sent history.
-4. Enable **Notification Access** for **openSMS Local Spend Listener** to capture live GPay, PhonePe, Paytm, and banking app notifications.
-5. On an emulator, inject simulated incoming SMS via **Extended Controls → Phone → SMS** or compose/reply directly in the app.
+4. On an emulator, inject simulated incoming SMS via **Extended Controls → Phone → SMS** or compose/reply directly in the app.
 
 ---
 

@@ -100,7 +100,7 @@ export default function ComposeScreen() {
   }, []);
 
   const handleOpenContactDrawer = useCallback(() => {
-    Haptics.selectionAsync().catch(() => {});
+    Haptics.selectionAsync().catch(() => { });
     Keyboard.dismiss();
     setContactsOpen(false);
     setDrawerQuery('');
@@ -111,7 +111,7 @@ export default function ComposeScreen() {
     (address: string, label?: string) => {
       const norm = normalizeThreadAddress(address);
       if (norm && !selectedAddresses.has(norm)) {
-        Haptics.selectionAsync().catch(() => {});
+        Haptics.selectionAsync().catch(() => { });
         setRecipients((prev) => [...prev, { address: norm, label: label || norm }]);
       }
       setQuery('');
@@ -123,7 +123,7 @@ export default function ComposeScreen() {
   const toggleDrawerRecipient = useCallback((entry: DeviceContactEntry) => {
     const norm = normalizeThreadAddress(entry.normalizedAddress);
     if (!norm) return;
-    Haptics.selectionAsync().catch(() => {});
+    Haptics.selectionAsync().catch(() => { });
     setRecipients((prev) => {
       const exists = prev.some((r) => normalizeThreadAddress(r.address) === norm);
       if (exists) {
@@ -134,78 +134,169 @@ export default function ComposeScreen() {
   }, []);
 
   const removeRecipient = useCallback((address: string) => {
-    Haptics.selectionAsync().catch(() => {});
+    Haptics.selectionAsync().catch(() => { });
     setRecipients((prev) => prev.filter((r) => r.address !== address));
   }, []);
 
   const handleSend = async () => {
     if (sending) return;
+
     const addresses = recipients.map((r) => r.address);
+
     if (addresses.length === 0 && rawTypedDigits) {
       addresses.push(normalizeThreadAddress(rawTypedDigits));
     }
+
     if (addresses.length === 0) return;
 
     let combinedBody = text.trim();
+
     if (attachedContact) {
       const line = `${attachedContact.name}: ${attachedContact.phoneNumber}`;
-      combinedBody = combinedBody ? `${combinedBody}\n${line}` : line;
+      combinedBody = combinedBody
+        ? `${combinedBody}\n${line}`
+        : line;
     }
 
     const mediaSnapshot = attachedMedia;
+
+    const target = recipients[0]?.address ?? addresses[0];
+    const targetName = recipients[0]?.label ?? target;
+
     Keyboard.dismiss();
     setContactsOpen(false);
     setSending(true);
-    try {
-      const outcome = await sendConversationMessage({
-        addresses,
-        body: combinedBody,
-        mediaUri: mediaSnapshot?.uri ?? null,
-        mediaMimeType: mediaSnapshot?.mimeType ?? null,
-        subscriptionId: preferredSimSubscriptionId,
-      });
 
-      if (outcome.ok) {
-        const target = recipients[0]?.address ?? addresses[0];
-        const targetName = recipients[0]?.label ?? target;
-        router.replace({
-          pathname: '/chat/[address]',
-          params: {
-            address: encodeURIComponent(target),
-            name: targetName,
-          },
-        });
-        setTimeout(() => {
-          bumpMessageVersion();
-        }, 350);
-      } else if (outcome.carrierFallbackAvailable) {
-        bumpMessageVersion();
-        Alert.alert(
-          'Carrier MMS Unavailable',
-          outcome.errorMessage ||
-            'Carrier MMSC could not send this media directly. Open system MMS?',
-          [
-            { text: 'Cancel', style: 'cancel' },
-            {
-              text: 'Open System MMS',
-              onPress: () => {
-                launchSystemMmsFallback(
-                  addresses,
-                  combinedBody,
-                  mediaSnapshot?.uri ?? null
-                ).catch(() => {});
+    // Start sending without blocking navigation.
+    const sendPromise = sendConversationMessage({
+      addresses,
+      body: combinedBody,
+      mediaUri: mediaSnapshot?.uri ?? null,
+      mediaMimeType: mediaSnapshot?.mimeType ?? null,
+      subscriptionId: preferredSimSubscriptionId,
+    });
+
+    router.replace({
+      pathname: "/chat/[address]",
+      params: {
+        address: encodeURIComponent(target),
+        name: targetName,
+      },
+    });
+
+    try {
+      const outcome = await sendPromise;
+
+      bumpMessageVersion();
+
+      if (!outcome.ok) {
+        if (outcome.carrierFallbackAvailable) {
+          Alert.alert(
+            "Carrier MMS Unavailable",
+            outcome.errorMessage ||
+            "Carrier MMSC could not send this media directly. Open system MMS?",
+            [
+              { text: "Cancel", style: "cancel" },
+              {
+                text: "Open System MMS",
+                onPress: () => {
+                  launchSystemMmsFallback(
+                    addresses,
+                    combinedBody,
+                    mediaSnapshot?.uri ?? null
+                  ).catch(() => { });
+                },
               },
-            },
-          ]
-        );
-      } else {
-        bumpMessageVersion();
-        Alert.alert('Message Not Sent', outcome.errorMessage || 'Unable to send message.');
+            ]
+          );
+        } else {
+          Alert.alert(
+            "Message Not Sent",
+            outcome.errorMessage || "Unable to send message."
+          );
+        }
       }
+    } catch (error) {
+      console.error("Message sending failed:", error);
+      Alert.alert("Message Not Sent", "Unable to send message.");
     } finally {
       setSending(false);
     }
   };
+
+  // const handleSend = async () => {
+  //   if (sending) return;
+  //   const addresses = recipients.map((r) => r.address);
+  //   if (addresses.length === 0 && rawTypedDigits) {
+  //     addresses.push(normalizeThreadAddress(rawTypedDigits));
+  //   }
+  //   if (addresses.length === 0) return;
+
+  //   let combinedBody = text.trim();
+  //   if (attachedContact) {
+  //     const line = `${attachedContact.name}: ${attachedContact.phoneNumber}`;
+  //     combinedBody = combinedBody ? `${combinedBody}\n${line}` : line;
+  //   }
+
+  //   const mediaSnapshot = attachedMedia;
+  //   Keyboard.dismiss();
+  //   setContactsOpen(false);
+  //   setSending(true);
+  //   try {
+  //     // Little timeout to prevent race condition with backgroundSMSUpdate
+  //     const target = recipients[0]?.address ?? addresses[0];
+  //     const targetName = recipients[0]?.label ?? target;
+  //     router.replace({
+  //       pathname: '/chat/[address]',
+  //       params: {
+  //         address: encodeURIComponent(target),
+  //         name: targetName,
+  //       },
+  //     });
+
+  //     setTimeout(async () => {
+  //       const outcome = await sendConversationMessage({
+  //         addresses,
+  //         body: combinedBody,
+  //         mediaUri: mediaSnapshot?.uri ?? null,
+  //         mediaMimeType: mediaSnapshot?.mimeType ?? null,
+  //         subscriptionId: preferredSimSubscriptionId,
+  //       });
+
+  //       if (outcome.ok) {
+  //         setTimeout(() => {
+  //           bumpMessageVersion();
+  //         }, 350);
+
+  //       } else if (outcome.carrierFallbackAvailable) {
+  //         bumpMessageVersion();
+  //         Alert.alert(
+  //           'Carrier MMS Unavailable',
+  //           outcome.errorMessage ||
+  //           'Carrier MMSC could not send this media directly. Open system MMS?',
+  //           [
+  //             { text: 'Cancel', style: 'cancel' },
+  //             {
+  //               text: 'Open System MMS',
+  //               onPress: () => {
+  //                 launchSystemMmsFallback(
+  //                   addresses,
+  //                   combinedBody,
+  //                   mediaSnapshot?.uri ?? null
+  //                 ).catch(() => { });
+  //               },
+  //             },
+  //           ]
+  //         );
+  //       } else {
+  //         bumpMessageVersion();
+  //         Alert.alert('Message Not Sent', outcome.errorMessage || 'Unable to send message.');
+  //       }
+  //     }, 350);
+  //   } finally {
+  //     setSending(false);
+  //   }
+  // };
 
   const renderDrawerContact = useCallback(
     ({ item }: { item: DeviceContactEntry }) => {
@@ -215,11 +306,10 @@ export default function ComposeScreen() {
           onPress={() => toggleDrawerRecipient(item)}
           className="flex-row items-center gap-3 border-b border-border py-3 active:opacity-75">
           <View
-            className={`h-10 w-10 items-center justify-center rounded-full border ${
-              isSelected
-                ? 'border-accent bg-accentMuted'
-                : 'border-border bg-elevated'
-            }`}>
+            className={`h-10 w-10 items-center justify-center rounded-full border ${isSelected
+              ? 'border-accent bg-accentMuted'
+              : 'border-border bg-elevated'
+              }`}>
             <AppText
               variant="caption"
               weight="700"
@@ -238,11 +328,10 @@ export default function ComposeScreen() {
           </View>
 
           <View
-            className={`h-6 w-6 items-center justify-center rounded-full border ${
-              isSelected
-                ? 'border-accent bg-accent'
-                : 'border-borderStrong bg-surface'
-            }`}>
+            className={`h-6 w-6 items-center justify-center rounded-full border ${isSelected
+              ? 'border-accent bg-accent'
+              : 'border-borderStrong bg-surface'
+              }`}>
             {isSelected ? (
               <Check size={14} color={theme.colors.onPrimary} strokeWidth={2.5} />
             ) : null}
@@ -327,11 +416,10 @@ export default function ComposeScreen() {
             onPress={handleOpenContactDrawer}
             hitSlop={6}
             accessibilityLabel="Choose multiple contacts"
-            className={`h-[30px] flex-row items-center gap-1 rounded-full border px-2.5 active:opacity-75 ${
-              drawerOpen
-                ? 'border-accent bg-accentMuted'
-                : 'border-border bg-elevated'
-            }`}>
+            className={`h-[30px] flex-row items-center gap-1 rounded-full border px-2.5 active:opacity-75 ${drawerOpen
+              ? 'border-accent bg-accentMuted'
+              : 'border-border bg-elevated'
+              }`}>
             <Users
               size={14}
               color={drawerOpen ? theme.colors.primary : theme.colors.textSecondary}
@@ -421,11 +509,10 @@ export default function ComposeScreen() {
                   }
                   className="flex-row items-center gap-3 border-b border-border px-4 py-3 active:opacity-75">
                   <View
-                    className={`h-10 w-10 items-center justify-center rounded-full border ${
-                      isSelected
-                        ? 'border-accent bg-accentMuted'
-                        : 'border-border bg-elevated'
-                    }`}>
+                    className={`h-10 w-10 items-center justify-center rounded-full border ${isSelected
+                      ? 'border-accent bg-accentMuted'
+                      : 'border-border bg-elevated'
+                      }`}>
                     <AppText
                       variant="caption"
                       weight="700"

@@ -19,9 +19,6 @@ internal data class IngestMessageRecord(
   val direction: String = "inbound",
   val isRead: Boolean = false,
   val deliveryStatus: String = "received",
-  val packageName: String? = null,
-  val title: String? = null,
-  val text: String? = null,
   val mediaUri: String? = null,
   val mediaMimeType: String? = null,
   val systemSmsId: String? = null
@@ -34,13 +31,9 @@ internal data class IngestMessageRecord(
     "messageBody" to body,
     "receivedAt" to timestampMillis.toDouble(),
     "timestampMillis" to timestampMillis.toDouble(),
-    "postTime" to timestampMillis.toDouble(),
     "direction" to direction,
     "isRead" to isRead,
     "deliveryStatus" to deliveryStatus,
-    "packageName" to packageName,
-    "title" to (title ?: sender),
-    "text" to (text ?: body),
     "mediaUri" to mediaUri,
     "mediaMimeType" to mediaMimeType,
     "systemSmsId" to systemSmsId
@@ -54,9 +47,6 @@ internal data class IngestMessageRecord(
     put("direction", direction)
     put("isRead", isRead)
     put("deliveryStatus", deliveryStatus)
-    if (packageName != null) put("packageName", packageName)
-    if (title != null) put("title", title)
-    if (text != null) put("text", text)
     if (mediaUri != null) put("mediaUri", mediaUri)
     if (mediaMimeType != null) put("mediaMimeType", mediaMimeType)
     if (systemSmsId != null) put("systemSmsId", systemSmsId)
@@ -71,9 +61,6 @@ internal data class IngestMessageRecord(
       direction = obj.optString("direction", "inbound"),
       isRead = obj.optBoolean("isRead", false),
       deliveryStatus = obj.optString("deliveryStatus", "received"),
-      packageName = obj.optString("packageName").takeIf { obj.has("packageName") && !obj.isNull("packageName") },
-      title = obj.optString("title").takeIf { obj.has("title") && !obj.isNull("title") },
-      text = obj.optString("text").takeIf { obj.has("text") && !obj.isNull("text") },
       mediaUri = obj.optString("mediaUri").takeIf { obj.has("mediaUri") && !obj.isNull("mediaUri") },
       mediaMimeType = obj.optString("mediaMimeType").takeIf { obj.has("mediaMimeType") && !obj.isNull("mediaMimeType") },
       systemSmsId = obj.optString("systemSmsId").takeIf { obj.has("systemSmsId") && !obj.isNull("systemSmsId") }
@@ -83,7 +70,7 @@ internal data class IngestMessageRecord(
 
 /**
  * Thread-safe event & SharedPreferences queue plus shared Android Telephony helpers
- * used across NotificationListenerService, SMS/MMS BroadcastReceivers, and Expo Module.
+ * used across SMS/MMS BroadcastReceivers and the Expo Module.
  */
 internal object IngestPendingQueue {
   private const val PREFS_NAME = "android_ingest_pending_queue"

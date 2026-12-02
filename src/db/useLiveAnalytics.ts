@@ -1,11 +1,10 @@
 import { and, desc, eq, gte, inArray, lte, or, sql, type SQL } from 'drizzle-orm';
-import { addDatabaseChangeListener } from 'expo-sqlite';
 import { useLiveQuery } from 'drizzle-orm/expo-sqlite';
+import { addDatabaseChangeListener } from 'expo-sqlite';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { extractBill, type SelfTransferStatus } from '@/parser';
 import { useAppStore } from '@/store';
-import { normalizeThreadAddress } from '@/utils/phone';
 import {
   daysAgoMs,
   endOfMonthMs,
@@ -15,7 +14,9 @@ import {
   startOfDayMs,
   startOfMonthMs,
 } from '@/utils/date';
+import { normalizeThreadAddress } from '@/utils/phone';
 
+import { INITIAL_THREAD_PAGE_SIZE, MessageBucket, MessageFilterCategory } from '@/shared/constants/db.constant';
 import { db } from './client';
 import type {
   CategoryBreakdownItem,
@@ -1529,17 +1530,7 @@ export function useLiveCalendarMonthTransactions(
   return items;
 }
 
-export type MessageFilterCategory =
-  | 'all'
-  | 'personal'
-  | 'finance'
-  | 'otp'
-  | 'promo'
-  | 'fav';
-export type MessageBucket = 'personal' | 'transaction' | 'otp' | 'bill' | 'promo';
 
-export const INITIAL_THREAD_PAGE_SIZE = 25;
-export const THREAD_PAGE_STEP = 25;
 
 export interface ConversationThreadItem {
   threadAddress: string;
