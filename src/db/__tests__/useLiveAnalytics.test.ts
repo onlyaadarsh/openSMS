@@ -45,16 +45,6 @@ describe('buildDashboardSummaryFromWindow', () => {
         { id: 2, name: 'Travel', icon: 'Car', color: '#3B82F6', monthlyBudget: 2000 },
         { id: 3, name: 'Bills', icon: 'Receipt', color: '#F59E0B', monthlyBudget: 5000 },
       ],
-      allAccts: [
-        {
-          id: 1,
-          bankName: 'HDFC',
-          last4Digits: '4321',
-          type: 'bank',
-          currentBalance: 45000,
-          updatedAt: todayNoon,
-        },
-      ],
       recentTransactions: [],
       latestBill: {
         id: 99,
@@ -84,6 +74,7 @@ describe('buildDashboardSummaryFromWindow', () => {
     expect(summary.spendDeltaPercent).toBe(50);
     expect(summary.monthIncome).toBe(25000);
     expect(summary.transactionCount).toBe(2);
+    expect(summary).not.toHaveProperty('accounts');
     expect(summary.totalMonthlyBudget).toBe(10000);
     expect(summary.budgetRemaining).toBe(8500);
     expect(summary.budgetUsedPercent).toBe(15);
@@ -116,7 +107,6 @@ describe('buildDashboardSummaryFromWindow', () => {
     const summary = buildDashboardSummaryFromWindow({
       now,
       allCats: [],
-      allAccts: [],
       recentTransactions: [],
       latestBill: null,
       metricRows: [

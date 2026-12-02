@@ -54,7 +54,7 @@ import { useAndroidKeyboardHeight } from '@/utils/keyboard';
 import { navigateBackSafe } from '@/utils/navigation';
 
 import { ChatMessageBubble } from '@/components/Messages/ChatMessage';
-import { THREAD_FOOTER_TEXT_STYLE } from '@/shared/constants/message.constant';
+import { THREAD_FOOTER_TEXT_STYLE } from '@/shared/constants';
 
 
 export default function ChatThreadScreen() {

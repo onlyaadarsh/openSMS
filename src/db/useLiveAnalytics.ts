@@ -31,7 +31,6 @@ import type {
     TransactionFilterOptions,
 } from './queries';
 import {
-    type AccountRow,
     accounts,
     categories,
     type RawMessageRow,
@@ -62,7 +61,6 @@ export interface LiveDashboardData {
   topCategories: CategoryBreakdownItem[];
   recentTransactions: TransactionDetailItem[];
   suspectedSelfTransfers?: TransactionDetailItem[];
-  accounts: AccountRow[];
   nextBill: NextBillPreview | null;
   folderCounts: {
     personal: number;
@@ -129,7 +127,6 @@ export function buildDashboardSummaryFromWindow(params: {
     color: string;
     monthlyBudget: number;
   }>;
-  allAccts: AccountRow[];
   latestBill: {
     id: number;
     source: 'sms' | 'mms' | 'notification';
@@ -266,7 +263,6 @@ export function buildDashboardSummaryFromWindow(params: {
     dailyTrend,
     topCategories,
     recentTransactions: params.recentTransactions,
-    accounts: params.allAccts,
     nextBill,
     folderCounts: { personal: 0, otp: 0, bill: 0, transaction: 0, promo: 0 },
     isLoading: false,
@@ -301,8 +297,7 @@ function areDashboardSummariesEqual(a: LiveDashboardData | null, b: LiveDashboar
     a.nextBill?.dueDate !== b.nextBill?.dueDate ||
     a.topCategories.length !== b.topCategories.length ||
     a.recentTransactions.length !== b.recentTransactions.length ||
-    (a.suspectedSelfTransfers?.length ?? 0) !== (b.suspectedSelfTransfers?.length ?? 0) ||
-    a.accounts.length !== b.accounts.length
+    (a.suspectedSelfTransfers?.length ?? 0) !== (b.suspectedSelfTransfers?.length ?? 0)
   ) {
     return false;
   }
@@ -323,14 +318,6 @@ function areDashboardSummariesEqual(a: LiveDashboardData | null, b: LiveDashboar
       return false;
     }
   }
-  for (let i = 0; i < b.accounts.length; i++) {
-    if (
-      a.accounts[i]?.id !== b.accounts[i]?.id ||
-      a.accounts[i]?.currentBalance !== b.accounts[i]?.currentBalance
-    ) {
-      return false;
-    }
-  }
   return true;
 }
 
@@ -343,7 +330,7 @@ async function fetchDashboardSummarySnapshot(
   }
 
   inFlightDashboardFetch = (async () => {
-    const [metricRows, recentRows, suspectedRows, allCats, allAccts, latestBillRows] = await Promise.all([
+    const [metricRows, recentRows, suspectedRows, allCats, latestBillRows] = await Promise.all([
       db
         .select({
           amount: transactions.amount,
@@ -410,7 +397,6 @@ async function fetchDashboardSummarySnapshot(
         .orderBy(desc(transactions.timestamp))
         .limit(appConfig.db.suspectedSelfTransfersLimit),
       db.select().from(categories),
-      db.select().from(accounts).orderBy(desc(accounts.updatedAt)),
       db
         .select({
           id: rawMessages.id,
@@ -432,7 +418,6 @@ async function fetchDashboardSummarySnapshot(
         metricRows,
         recentTransactions: recentRows.map(mapJoinedTransactionRow),
         allCats,
-        allAccts,
         latestBill: latestBillRows[0] ?? null,
       }),
       suspectedSelfTransfers: suspectedRows.map(mapJoinedTransactionRow),
@@ -482,7 +467,6 @@ const EMPTY_DASHBOARD_SUMMARY: LiveDashboardData = {
   topCategories: [],
   recentTransactions: [],
   suspectedSelfTransfers: [],
-  accounts: [],
   nextBill: null,
   folderCounts: { personal: 0, otp: 0, bill: 0, transaction: 0, promo: 0 },
   isLoading: true,

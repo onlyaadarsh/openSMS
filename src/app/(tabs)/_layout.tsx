@@ -1,26 +1,14 @@
 import * as Haptics from 'expo-haptics';
 import { router, Tabs } from 'expo-router';
-import {
-  ArrowUpDown,
-  BarChart3,
-  MessageSquare,
-  Plus,
-  SlidersHorizontal,
-} from 'lucide-react-native';
+import { Plus } from 'lucide-react-native';
 import { Platform, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components';
+import { TAB_ITEMS } from '@/shared/constants';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useTheme } from '@/theme';
 import { useEffect } from 'react';
-
-const TAB_ITEMS = [
-  { name: 'index', label: 'Messages', Icon: MessageSquare },
-  { name: 'ledger', label: 'Ledger', Icon: ArrowUpDown },
-  { name: 'analytics', label: 'Analytics', Icon: BarChart3 },
-  { name: 'settings', label: 'Settings', Icon: SlidersHorizontal },
-] as const;
 
 export default function TabsLayout() {
   const { theme } = useTheme();

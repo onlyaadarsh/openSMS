@@ -1,0 +1,1 @@
+export const DASHBOARD_PREFETCH_DELAY_MS = 250;

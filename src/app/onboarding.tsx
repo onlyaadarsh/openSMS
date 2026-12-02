@@ -29,10 +29,9 @@ import {
   startBackgroundProgressiveSync,
 } from '@/services';
 import { appConfig } from '@/config';
+import { ONBOARDING_TOTAL_STEPS } from '@/shared/constants';
 import { useAppStore } from '@/store';
 import { useTheme } from '@/theme';
-
-const TOTAL_STEPS = 2;
 
 export default function OnboardingScreen() {
   const { theme } = useTheme();
@@ -252,7 +251,7 @@ export default function OnboardingScreen() {
         </View>
 
         <View className="flex-row items-center gap-1.5">
-          {Array.from({ length: TOTAL_STEPS }).map((_, idx) => (
+          {Array.from({ length: ONBOARDING_TOTAL_STEPS }).map((_, idx) => (
             <View
               key={idx}
               className="h-1.5 rounded-full"
