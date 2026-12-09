@@ -9,7 +9,7 @@ export const SERVICES_CONFIG = {
   quickBackfillLimit: 600,
   deepBackfillDays: 180,
   deepBackfillLimit: 2500,
-  deepBackfillDelayMs: 1200,
+  deepBackfillDelayMs: 5000,
   recentBackfillDays: 7,
   recentBackfillLimit: 250,
   manualBackfillDayOptions: [90, 180, 365],

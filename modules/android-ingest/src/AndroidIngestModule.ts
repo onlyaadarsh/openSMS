@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 
 import type {
   AndroidIngestModuleEvents,
+  DefaultSmsRoleRequestResult,
   DeleteSystemMessagesNativeInput,
   DeleteSystemSmsResult,
   EmergencyAlertNativeRecord,
@@ -15,7 +16,11 @@ import type {
 
 export declare class AndroidIngestNativeModule extends NativeModule<AndroidIngestModuleEvents> {
   isDefaultSmsApp(): boolean;
+  isDefaultSmsRoleSupported(): boolean;
+  hasResolvedDefaultSmsPrompt(): boolean;
   requestDefaultSmsRole(): Promise<boolean>;
+  requestDefaultSmsRoleDetailed(): Promise<DefaultSmsRoleRequestResult>;
+  openDefaultSmsSettings(): boolean;
   canPostNotifications(): boolean;
   openAppNotificationSettings(): void;
   getHistoricalSms(

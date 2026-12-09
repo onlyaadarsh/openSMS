@@ -2,6 +2,7 @@ import { NativeModule, registerWebModule } from 'expo';
 
 import type {
   AndroidIngestModuleEvents,
+  DefaultSmsRoleRequestResult,
   DeleteSystemSmsResult,
   NativeIncomingMessagePayload,
   SendMmsNativeResult,
@@ -14,7 +15,29 @@ class AndroidIngestWebModule extends NativeModule<AndroidIngestModuleEvents> {
     return false;
   }
 
+  isDefaultSmsRoleSupported(): boolean {
+    return false;
+  }
+
+  hasResolvedDefaultSmsPrompt(): boolean {
+    return true;
+  }
+
   async requestDefaultSmsRole(): Promise<boolean> {
+    return false;
+  }
+
+  async requestDefaultSmsRoleDetailed(): Promise<DefaultSmsRoleRequestResult> {
+    return {
+      isDefaultSmsApp: false,
+      alreadyDefault: false,
+      promptShown: false,
+      activityResultReceived: false,
+      resultCode: 0,
+    };
+  }
+
+  openDefaultSmsSettings(): boolean {
     return false;
   }
 

@@ -4,7 +4,7 @@ import { useMigrations } from 'drizzle-orm/expo-sqlite/migrator';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -21,6 +21,7 @@ import {
     runParserReclassificationMigration,
 } from '@/db';
 import {
+    ensureDefaultSmsRoleOnLaunch,
     getNativePermissionState,
     startBackgroundProgressiveSync,
     startNativeIngestionListeners,
@@ -37,8 +38,6 @@ SplashScreen.preventAutoHideAsync().catch(() => { });
 export const unstable_settings = {
   anchor: '(tabs)',
 };
-
-import { memo } from 'react';
 
 const AppNavigator = memo(function AppNavigator({
   hasCompletedOnboarding,
@@ -78,8 +77,6 @@ const AppNavigator = memo(function AppNavigator({
   );
 });
 
-SplashScreen.preventAutoHideAsync().catch(() => { });
-
 function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
   const { theme } = useTheme();
   const { success, error } = useMigrations(readyDb, migrations);
@@ -95,6 +92,7 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
   const [dbReady, setDbReady] = useState(false);
   const syncConfig = useConfigStore((state) => state.syncConfig);
   const configHydrated = useConfigStore((state) => state.isHydrated);
+  const hasRunLaunchRoleCheckRef = useRef(false);
 
   useEffect(() => {
     syncConfig().catch((configError) => {
@@ -210,7 +208,7 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
     getNativePermissionState()
       .then((perms) => {
         if (cancelled) return;
-        if (perms.nativeAvailable && (perms.readSms || perms.defaultSmsApp)) {
+        if (perms.nativeAvailable && perms.readSms) {
           startBackgroundProgressiveSync({
             onDataUpdated: bumpDataVersion,
             onComplete: setInitialBackfillDone,
@@ -237,6 +235,28 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
       SplashScreen.hideAsync().catch(() => { });
     }
   }, [hydrated, configHydrated, dbReady, error]);
+
+  // Immediately check Default SMS role on launch without interrupting the welcome screen;
+  // runtime permissions remain gated until the user triggers and resolves the Default SMS prompt.
+  useEffect(() => {
+    if (!hydrated || !configHydrated || !dbReady) return;
+    if (hasRunLaunchRoleCheckRef.current) return;
+    hasRunLaunchRoleCheckRef.current = true;
+
+    let cancelled = false;
+    const runLaunchRoleCheck = async () => {
+      await SplashScreen.hideAsync().catch(() => { });
+      if (cancelled) return;
+      await ensureDefaultSmsRoleOnLaunch({
+        promptIfMissing: false,
+      });
+    };
+
+    runLaunchRoleCheck().catch(() => { });
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, configHydrated, dbReady]);
 
   if (error) {
     return (

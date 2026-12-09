@@ -22,6 +22,7 @@ import {
   type BridgePermissionState,
   getNativePermissionState,
   openAndroidAppNotificationSettings,
+  openAndroidDefaultSmsSettings,
   requestAndroidContactsPermission,
   requestAndroidSmsPermissions,
   requestDefaultSmsRole,
@@ -72,12 +73,20 @@ export default function PermissionsSettingsScreen() {
 
   const handleDefaultSms = async () => {
     Haptics.selectionAsync().catch(() => { });
+    const startedAt = Date.now();
     const updated = await requestDefaultSmsRole();
     setPerms(updated);
+    if (!updated.defaultSmsApp && Date.now() - startedAt < 250) {
+      openAndroidDefaultSmsSettings();
+    }
   };
 
   const handleSmsPerms = async () => {
     Haptics.selectionAsync().catch(() => { });
+    if (!perms.defaultSmsApp) {
+      await handleDefaultSms();
+      return;
+    }
     const updated = await requestAndroidSmsPermissions(false);
     setPerms(updated);
   };
@@ -110,11 +119,18 @@ export default function PermissionsSettingsScreen() {
     setSyncDone(false);
     setSyncVisible(true);
     try {
-      const updated = perms.readSms ? perms : await requestAndroidSmsPermissions();
-      setPerms(updated);
+      let updated = perms;
+      if (!updated.defaultSmsApp && !updated.readSms) {
+        updated = await requestDefaultSmsRole();
+        setPerms(updated);
+      }
+      if (updated.defaultSmsApp && !updated.readSms) {
+        updated = await requestAndroidSmsPermissions();
+        setPerms(updated);
+      }
       if (!updated.readSms) {
         setSyncVisible(false);
-        setStatusNote('SMS Read permission is required to sync existing Android messages.');
+        setStatusNote('Set openSMS as your Default SMS app to sync existing Android messages.');
         return;
       }
 
@@ -211,7 +227,9 @@ export default function PermissionsSettingsScreen() {
                 SMS Read & Send
               </AppText>
               <AppText variant="caption" colorRole="secondary">
-                Reads inbox history and sends SMS/MMS replies directly via carrier.
+                {perms.defaultSmsApp
+                  ? 'Reads inbox history and sends SMS/MMS replies directly via carrier.'
+                  : 'Granted automatically once openSMS is set as your Default SMS app.'}
               </AppText>
             </View>
             <Badge
@@ -220,10 +238,16 @@ export default function PermissionsSettingsScreen() {
             />
           </View>
           <Button
-            label={perms.readSms && perms.sendSms ? 'SMS Access Granted' : 'Grant SMS Permissions'}
+            label={
+              perms.readSms && perms.sendSms
+                ? 'SMS Access Granted'
+                : perms.defaultSmsApp
+                  ? 'Grant SMS Permissions'
+                  : 'Set Default SMS First'
+            }
             variant="secondary"
             onPress={handleSmsPerms}
-            disabled={!perms.nativeAvailable}
+            disabled={!perms.nativeAvailable || (perms.readSms && perms.sendSms)}
             fullWidth
           />
         </Card>

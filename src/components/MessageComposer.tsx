@@ -25,7 +25,12 @@ import {
 } from 'react-native';
 
 import { appConfig } from '@/config';
-import { type DeviceContactEntry, useContactDirectory, useSimCards } from '@/services';
+import {
+  type DeviceContactEntry,
+  ensureDefaultSmsPromptResolved,
+  useContactDirectory,
+  useSimCards,
+} from '@/services';
 import { useTheme } from '@/theme';
 
 import { AppText, Button, Sheet } from './ui';
@@ -126,6 +131,9 @@ export function MessageComposer({
 
   const handleTakePhoto = async () => {
     Haptics.selectionAsync().catch(() => {});
+    if (Platform.OS === 'android') {
+      await ensureDefaultSmsPromptResolved();
+    }
     const camPerm = await ImagePicker.requestCameraPermissionsAsync();
     if (!camPerm.granted) return;
     const res = await ImagePicker.launchCameraAsync({

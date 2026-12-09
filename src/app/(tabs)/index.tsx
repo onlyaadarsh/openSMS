@@ -17,6 +17,7 @@ import {
     useDeferredValue,
     useEffect,
     useMemo,
+    useRef,
     useState,
     useTransition
 } from 'react';
@@ -48,6 +49,7 @@ import {
     drainPendingQueue,
     getNativePermissionState,
     markConversationRead,
+    requestPostNotificationPermission,
     resolveContactDisplayName,
     runHistoricalBackfill,
     useContactDirectory,
@@ -69,7 +71,14 @@ export default function MessagesScreen() {
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
   const bumpMessageVersion = useAppStore((s) => s.bumpMessageVersion);
   const setInitialBackfillDone = useAppStore((s) => s.setInitialBackfillDone);
+  const hasPromptedNotificationPermission = useAppStore(
+    (s) => s.hasPromptedNotificationPermission
+  );
+  const setNotificationPermissionPrompted = useAppStore(
+    (s) => s.setNotificationPermissionPrompted
+  );
   const isBackgroundSyncing = useAppStore((s) => s.isBackgroundSyncing);
+  const notificationPromptInFlightRef = useRef(false);
   const pinnedThreads = useAppStore((s) => s.pinnedThreads);
   const togglePinThread = useAppStore((s) => s.togglePinThread);
   const setThreadsPinned = useAppStore((s) => s.setThreadsPinned);
@@ -166,6 +175,43 @@ export default function MessagesScreen() {
     });
     return () => sub.remove();
   }, [refreshStatus, refreshContacts]);
+
+  // Ask optional POST_NOTIFICATIONS once after entering the inbox when Default SMS role is active.
+  useEffect(() => {
+    if (
+      !perms?.nativeAvailable ||
+      !perms.defaultSmsApp ||
+      perms.postNotifications ||
+      hasPromptedNotificationPermission ||
+      notificationPromptInFlightRef.current
+    ) {
+      return;
+    }
+
+    notificationPromptInFlightRef.current = true;
+    const timer = setTimeout(() => {
+      setNotificationPermissionPrompted(true);
+      requestPostNotificationPermission()
+        .then((updated) => {
+          setPerms(updated);
+        })
+        .catch(() => { })
+        .finally(() => {
+          notificationPromptInFlightRef.current = false;
+        });
+    }, 450);
+
+    return () => {
+      clearTimeout(timer);
+      notificationPromptInFlightRef.current = false;
+    };
+  }, [
+    perms?.nativeAvailable,
+    perms?.defaultSmsApp,
+    perms?.postNotifications,
+    hasPromptedNotificationPermission,
+    setNotificationPermissionPrompted,
+  ]);
 
   const handleSelectFilter = useCallback(
     (nextFilter: MessageFilterCategory) => {

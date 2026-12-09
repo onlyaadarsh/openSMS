@@ -69,6 +69,14 @@ export type NotificationPreferencesNativeInput = {
   groupNotifications: boolean;
 };
 
+export type DefaultSmsRoleRequestResult = {
+  isDefaultSmsApp: boolean;
+  alreadyDefault: boolean;
+  promptShown: boolean;
+  activityResultReceived: boolean;
+  resultCode: number;
+};
+
 export type AndroidIngestModuleEvents = {
   onIncomingMessage: (params: NativeIncomingMessagePayload) => void;
 };
