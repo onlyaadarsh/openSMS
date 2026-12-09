@@ -10,6 +10,8 @@ import { Platform } from 'react-native';
 
 import { normalizeThreadAddress } from '@/utils/phone';
 
+import { ensureDefaultSmsPromptResolved } from './ingestionService';
+
 export interface DeviceContactEntry {
   id: string;
   name: string;
@@ -42,6 +44,9 @@ export async function hasContactsPermission(): Promise<boolean> {
 export async function requestContactsPermission(): Promise<boolean> {
   if (Platform.OS === 'web') return false;
   try {
+    if (Platform.OS === 'android') {
+      await ensureDefaultSmsPromptResolved();
+    }
     const res = await requestPermissionsAsync();
     cachedPermissionGranted = res.granted;
     return res.granted;

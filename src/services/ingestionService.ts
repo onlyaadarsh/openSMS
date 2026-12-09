@@ -1,5 +1,5 @@
 import { requireNativeModule } from 'expo';
-import { Linking, type Permission, PermissionsAndroid, Platform } from 'react-native';
+import { AppState, Linking, type Permission, PermissionsAndroid, Platform } from 'react-native';
 
 import { appConfig } from '@/config';
 import {
@@ -66,6 +66,69 @@ const EMPTY_SUMMARY: BatchIngestSummary = {
 
 let cachedNativeModule: AndroidIngestNativeModule | null | undefined;
 let ingestionQueue: Promise<unknown> = Promise.resolve();
+let defaultSmsPromptResolved = false;
+let inFlightDefaultSmsRequest: Promise<BridgePermissionState> | null = null;
+const defaultSmsStateListeners = new Set<(state: BridgePermissionState) => void>();
+
+function notifyDefaultSmsStateListeners(state: BridgePermissionState): void {
+  for (const listener of defaultSmsStateListeners) {
+    try {
+      listener(state);
+    } catch {
+      // Ignore listener errors
+    }
+  }
+}
+
+export function subscribeDefaultSmsRoleState(
+  listener: (state: BridgePermissionState) => void
+): () => void {
+  defaultSmsStateListeners.add(listener);
+  return () => {
+    defaultSmsStateListeners.delete(listener);
+  };
+}
+
+export function isDefaultSmsRolePromptResolved(): boolean {
+  if (Platform.OS !== 'android') return true;
+  const mod = getAndroidIngestModule();
+  if (!mod) return true;
+  if (defaultSmsPromptResolved) return true;
+  try {
+    if (mod.isDefaultSmsApp() || mod.hasResolvedDefaultSmsPrompt?.()) {
+      defaultSmsPromptResolved = true;
+      return true;
+    }
+  } catch {
+    // Ignore native check error
+  }
+  return false;
+}
+
+async function waitForAppActive(timeoutMs = 2500): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  if (!AppState || AppState.currentState === 'active') return;
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    let sub: { remove?: () => void } | undefined;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      sub?.remove?.();
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    sub = AppState.addEventListener?.('change', (nextState) => {
+      if (nextState === 'active') {
+        done();
+      }
+    });
+    if (!sub) {
+      done();
+    }
+  });
+}
 
 function serializeIngestion<T>(task: () => Promise<T>): Promise<T> {
   const next = ingestionQueue.then(task, task);
@@ -162,6 +225,9 @@ export async function getNativePermissionState(): Promise<BridgePermissionState>
 
   try {
     defaultSmsApp = Boolean(mod.isDefaultSmsApp());
+    if (defaultSmsApp) {
+      defaultSmsPromptResolved = true;
+    }
   } catch {
     defaultSmsApp = false;
   }
@@ -180,12 +246,97 @@ export async function getNativePermissionState(): Promise<BridgePermissionState>
 export async function requestDefaultSmsRole(): Promise<BridgePermissionState> {
   const mod = getAndroidIngestModule();
   if (!mod) return getNativePermissionState();
-  try {
-    await mod.requestDefaultSmsRole();
-  } catch {
-    // Role dialog dismissed or unavailable.
+
+  if (inFlightDefaultSmsRequest) {
+    return inFlightDefaultSmsRequest;
   }
-  return getNativePermissionState();
+
+  inFlightDefaultSmsRequest = (async () => {
+    try {
+      if (mod.isDefaultSmsApp()) {
+        defaultSmsPromptResolved = true;
+        const alreadyState = await getNativePermissionState();
+        notifyDefaultSmsStateListeners(alreadyState);
+        return alreadyState;
+      }
+
+      await waitForAppActive();
+
+      if (typeof mod.requestDefaultSmsRoleDetailed === 'function') {
+        for (let attempt = 0; attempt < 6; attempt++) {
+          const detail = await mod.requestDefaultSmsRoleDetailed();
+          if (
+            detail?.isDefaultSmsApp ||
+            detail?.alreadyDefault ||
+            detail?.activityResultReceived ||
+            detail?.promptShown
+          ) {
+            defaultSmsPromptResolved = true;
+            break;
+          }
+          if (typeof mod.isDefaultSmsRoleSupported === 'function' && !mod.isDefaultSmsRoleSupported()) {
+            defaultSmsPromptResolved = true;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 180));
+          await waitForAppActive();
+        }
+      } else {
+        await mod.requestDefaultSmsRole();
+        defaultSmsPromptResolved = true;
+      }
+    } catch {
+      // Role dialog dismissed or unavailable.
+    }
+
+    const updated = await getNativePermissionState();
+    if (updated.defaultSmsApp) {
+      defaultSmsPromptResolved = true;
+    }
+    notifyDefaultSmsStateListeners(updated);
+    return updated;
+  })().finally(() => {
+    inFlightDefaultSmsRequest = null;
+  });
+
+  return inFlightDefaultSmsRequest;
+}
+
+export async function ensureDefaultSmsPromptResolved(): Promise<BridgePermissionState> {
+  if (isDefaultSmsRolePromptResolved()) {
+    return getNativePermissionState();
+  }
+  return requestDefaultSmsRole();
+}
+
+export async function ensureDefaultSmsRoleOnLaunch(options?: {
+  promptIfMissing?: boolean;
+}): Promise<BridgePermissionState> {
+  const state = await getNativePermissionState();
+  if (!state.nativeAvailable) {
+    return state;
+  }
+  if (state.defaultSmsApp) {
+    defaultSmsPromptResolved = true;
+    notifyDefaultSmsStateListeners(state);
+    return state;
+  }
+  if (options?.promptIfMissing !== false) {
+    return requestDefaultSmsRole();
+  }
+  return state;
+}
+
+export function openAndroidDefaultSmsSettings(): boolean {
+  const mod = getAndroidIngestModule();
+  if (!mod || typeof mod.openDefaultSmsSettings !== 'function') {
+    return false;
+  }
+  try {
+    return Boolean(mod.openDefaultSmsSettings());
+  } catch {
+    return false;
+  }
 }
 
 export async function requestAndroidSmsPermissions(
@@ -197,13 +348,26 @@ export async function requestAndroidSmsPermissions(
     return getNativePermissionState();
   }
 
-  const perms: Permission[] = [
-    PermissionsAndroid.PERMISSIONS.READ_SMS,
-    PermissionsAndroid.PERMISSIONS.RECEIVE_SMS,
-    PermissionsAndroid.PERMISSIONS.SEND_SMS,
-    ...(includeContacts ? [PermissionsAndroid.PERMISSIONS.READ_CONTACTS] : []),
-    ...(includeNotifications && isAndroidApi33Plus() ? [POST_NOTIFICATIONS_PERMISSION] : []),
-  ];
+  const afterRole = await ensureDefaultSmsPromptResolved();
+  // Never request READ_SMS / RECEIVE_SMS / SEND_SMS runtime permissions when not Default SMS app.
+  if (!afterRole.defaultSmsApp) {
+    return afterRole;
+  }
+
+  const perms: Permission[] = [];
+  if (!afterRole.readSms) perms.push(PermissionsAndroid.PERMISSIONS.READ_SMS);
+  if (!afterRole.receiveSms) perms.push(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS);
+  if (!afterRole.sendSms) perms.push(PermissionsAndroid.PERMISSIONS.SEND_SMS);
+  if (includeContacts && !afterRole.readContacts) {
+    perms.push(PermissionsAndroid.PERMISSIONS.READ_CONTACTS);
+  }
+  if (includeNotifications && isAndroidApi33Plus() && !afterRole.postNotifications) {
+    perms.push(POST_NOTIFICATIONS_PERMISSION);
+  }
+
+  if (perms.length === 0) {
+    return afterRole;
+  }
 
   let neverAskAgain = false;
   let notificationNeverAskAgain = false;
@@ -235,6 +399,12 @@ export async function requestAndroidSmsPermissions(
 export async function requestAndroidContactsPermission(): Promise<BridgePermissionState> {
   const mod = getAndroidIngestModule();
   if (!mod) return getNativePermissionState();
+
+  const afterRole = await ensureDefaultSmsPromptResolved();
+  if (afterRole.readContacts) {
+    return afterRole;
+  }
+
   try {
     await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_CONTACTS);
   } catch {
@@ -246,6 +416,11 @@ export async function requestAndroidContactsPermission(): Promise<BridgePermissi
 export async function requestPostNotificationPermission(): Promise<BridgePermissionState> {
   const mod = getAndroidIngestModule();
   if (!mod) return getNativePermissionState();
+
+  const afterRole = await ensureDefaultSmsPromptResolved();
+  if (afterRole.postNotifications) {
+    return afterRole;
+  }
 
   let notificationNeverAskAgain = false;
   if (isAndroidApi33Plus()) {
@@ -474,6 +649,7 @@ export async function requestSimPhonePermission(): Promise<SimCardsNativeResult>
   if (!mod) {
     return { hasPermission: false, defaultSubscriptionId: -1, sims: [] };
   }
+  await ensureDefaultSmsPromptResolved();
   try {
     await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_PHONE_STATE);
   } catch {
@@ -512,8 +688,19 @@ export async function sendConversationMessage(params: {
     };
   }
 
-  // Ensure SEND_SMS permission is held
+  // Ensure openSMS holds Default SMS role (and SEND_SMS on legacy Android < 10)
   let perms = await getNativePermissionState();
+  if (!perms.defaultSmsApp) {
+    perms = await requestDefaultSmsRole();
+  }
+  if (!perms.defaultSmsApp) {
+    return {
+      ok: false,
+      messageIds: [],
+      persistedToSystem: false,
+      errorMessage: 'Set openSMS as your Default SMS app to send messages.',
+    };
+  }
   if (!perms.sendSms) {
     perms = await requestAndroidSmsPermissions();
     if (!perms.sendSms) {

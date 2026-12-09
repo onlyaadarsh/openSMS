@@ -23,6 +23,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
 interface AppStoreState {
   hasCompletedOnboarding: boolean;
   hasAcceptedDisclosure: boolean;
+  hasPromptedNotificationPermission: boolean;
   hasRunInitialBackfill: boolean;
   lastBackfillAt: number | null;
   liveListenerActive: boolean;
@@ -37,6 +38,7 @@ interface AppStoreState {
   notificationPrefs: NotificationPreferences;
   setOnboardingComplete: (done: boolean) => void;
   setDisclosureAccepted: (accepted: boolean) => void;
+  setNotificationPermissionPrompted: (prompted: boolean) => void;
   setInitialBackfillDone: (timestamp: number) => void;
   setLiveListenerActive: (active: boolean) => void;
   setBackgroundSyncState: (syncing: boolean, phase?: BackgroundSyncPhase) => void;
@@ -60,6 +62,7 @@ export const useAppStore = create<AppStoreState>()(
     (set) => ({
       hasCompletedOnboarding: false,
       hasAcceptedDisclosure: false,
+      hasPromptedNotificationPermission: false,
       hasRunInitialBackfill: false,
       lastBackfillAt: null,
       liveListenerActive: false,
@@ -74,6 +77,8 @@ export const useAppStore = create<AppStoreState>()(
       notificationPrefs: { ...DEFAULT_NOTIFICATION_PREFERENCES },
       setOnboardingComplete: (hasCompletedOnboarding) => set({ hasCompletedOnboarding }),
       setDisclosureAccepted: (hasAcceptedDisclosure) => set({ hasAcceptedDisclosure }),
+      setNotificationPermissionPrompted: (hasPromptedNotificationPermission) =>
+        set({ hasPromptedNotificationPermission }),
       setInitialBackfillDone: (lastBackfillAt) =>
         set({ hasRunInitialBackfill: true, lastBackfillAt }),
       setLiveListenerActive: (liveListenerActive) => set({ liveListenerActive }),
@@ -171,6 +176,7 @@ export const useAppStore = create<AppStoreState>()(
       partialize: (state) => ({
         hasCompletedOnboarding: state.hasCompletedOnboarding,
         hasAcceptedDisclosure: state.hasAcceptedDisclosure,
+        hasPromptedNotificationPermission: state.hasPromptedNotificationPermission,
         hasRunInitialBackfill: state.hasRunInitialBackfill,
         lastBackfillAt: state.lastBackfillAt,
         parserMigrationVersion: state.parserMigrationVersion,

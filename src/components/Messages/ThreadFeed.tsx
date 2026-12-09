@@ -228,13 +228,13 @@ export const ThreadFeed = memo(function ThreadFeed({
                         colorRole="secondary"
                         className="mt-1.5 text-center leading-[20px]">
                         {totalMessageCount === 0
-                            ? 'Grant Default SMS or SMS/Notification access to view your real inbox messages and financial insights.'
+                            ? 'Set openSMS as your Default SMS app to view your real inbox messages and financial insights.'
                             : 'Try switching filter chips or clearing your search query.'}
                     </AppText>
                     {totalMessageCount === 0 ? (
                         <View className="mt-5 w-full max-w-[240px]">
                             <Button
-                                label={hasPermission ? 'Sync Past SMS' : 'Grant Permissions'}
+                                label={hasPermission ? 'Sync Past SMS' : 'Set as Default SMS'}
                                 onPress={onQuickSync}
                                 fullWidth
                             />

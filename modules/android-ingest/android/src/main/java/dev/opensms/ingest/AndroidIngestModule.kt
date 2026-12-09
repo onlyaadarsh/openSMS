@@ -28,7 +28,119 @@ class AndroidIngestModule : Module() {
   private val context: Context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
 
-  private var pendingDefaultSmsPromise: Promise? = null
+  private val roleRequestLock = Any()
+  private val pendingRolePromises = ArrayList<Pair<Promise, Boolean>>()
+  private var isRoleRequestInFlight = false
+
+  @Volatile
+  private var hasResolvedDefaultSmsPromptInSession = false
+
+  private fun resolveRolePromise(
+    promise: Promise,
+    detailed: Boolean,
+    isDefaultSmsApp: Boolean,
+    alreadyDefault: Boolean,
+    promptShown: Boolean,
+    activityResultReceived: Boolean,
+    resultCode: Int
+  ) {
+    if (detailed) {
+      promise.resolve(
+        mapOf(
+          "isDefaultSmsApp" to isDefaultSmsApp,
+          "alreadyDefault" to alreadyDefault,
+          "promptShown" to promptShown,
+          "activityResultReceived" to activityResultReceived,
+          "resultCode" to resultCode
+        )
+      )
+    } else {
+      promise.resolve(isDefaultSmsApp)
+    }
+  }
+
+  private fun launchDefaultSmsRoleRequest(promise: Promise, detailed: Boolean) {
+    val ctx = context
+    if (IngestPendingQueue.isDefaultSmsApp(ctx)) {
+      hasResolvedDefaultSmsPromptInSession = true
+      resolveRolePromise(
+        promise = promise,
+        detailed = detailed,
+        isDefaultSmsApp = true,
+        alreadyDefault = true,
+        promptShown = false,
+        activityResultReceived = false,
+        resultCode = Activity.RESULT_OK
+      )
+      return
+    }
+
+    val activity = appContext.currentActivity
+    if (activity == null || activity.isFinishing || activity.isDestroyed) {
+      resolveRolePromise(
+        promise = promise,
+        detailed = detailed,
+        isDefaultSmsApp = false,
+        alreadyDefault = false,
+        promptShown = false,
+        activityResultReceived = false,
+        resultCode = Activity.RESULT_CANCELED
+      )
+      return
+    }
+
+    val shouldLaunch: Boolean
+    synchronized(roleRequestLock) {
+      pendingRolePromises.add(promise to detailed)
+      if (isRoleRequestInFlight) {
+        shouldLaunch = false
+      } else {
+        isRoleRequestInFlight = true
+        shouldLaunch = true
+      }
+    }
+
+    if (!shouldLaunch) return
+
+    activity.runOnUiThread {
+      try {
+        val roleIntent: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          val roleManager = ctx.getSystemService(RoleManager::class.java)
+          if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_SMS)) {
+            roleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)
+          } else {
+            null
+          }
+        } else {
+          null
+        }
+
+        val targetIntent = roleIntent ?: Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT).apply {
+          putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, ctx.packageName)
+        }
+
+        activity.startActivityForResult(targetIntent, REQ_CODE_DEFAULT_SMS_ROLE)
+      } catch (_: Throwable) {
+        val pending: List<Pair<Promise, Boolean>>
+        synchronized(roleRequestLock) {
+          pending = pendingRolePromises.toList()
+          pendingRolePromises.clear()
+          isRoleRequestInFlight = false
+        }
+        for ((pendingPromise, isDetailed) in pending) {
+          resolveRolePromise(
+            promise = pendingPromise,
+            detailed = isDetailed,
+            isDefaultSmsApp = false,
+            alreadyDefault = false,
+            promptShown = false,
+            activityResultReceived = false,
+            resultCode = Activity.RESULT_CANCELED
+          )
+        }
+      }
+    }
+  }
 
   private fun hasPermission(ctx: Context, permission: String): Boolean {
     return ContextCompat.checkSelfPermission(ctx, permission) == PackageManager.PERMISSION_GRANTED
@@ -89,19 +201,51 @@ class AndroidIngestModule : Module() {
     OnDestroy {
       IngestPendingQueue.setForeground(false)
       IngestPendingQueue.setEmitter(null)
-      pendingDefaultSmsPromise = null
+      val pending: List<Pair<Promise, Boolean>>
+      synchronized(roleRequestLock) {
+        pending = pendingRolePromises.toList()
+        pendingRolePromises.clear()
+        isRoleRequestInFlight = false
+      }
+      for ((pendingPromise, isDetailed) in pending) {
+        resolveRolePromise(
+          promise = pendingPromise,
+          detailed = isDetailed,
+          isDefaultSmsApp = false,
+          alreadyDefault = false,
+          promptShown = false,
+          activityResultReceived = false,
+          resultCode = Activity.RESULT_CANCELED
+        )
+      }
     }
 
-    OnActivityResult { _, payload ->
+    OnActivityResult { sender, payload ->
       if (payload.requestCode == REQ_CODE_DEFAULT_SMS_ROLE) {
-        val promise = pendingDefaultSmsPromise
-        pendingDefaultSmsPromise = null
+        val pending: List<Pair<Promise, Boolean>>
+        synchronized(roleRequestLock) {
+          pending = pendingRolePromises.toList()
+          pendingRolePromises.clear()
+          isRoleRequestInFlight = false
+        }
+        val ctx = appContext.reactContext ?: sender
         val granted = try {
-          IngestPendingQueue.isDefaultSmsApp(context) || payload.resultCode == Activity.RESULT_OK
+          IngestPendingQueue.isDefaultSmsApp(ctx) || payload.resultCode == Activity.RESULT_OK
         } catch (_: Throwable) {
           false
         }
-        promise?.resolve(granted)
+        hasResolvedDefaultSmsPromptInSession = true
+        for ((pendingPromise, isDetailed) in pending) {
+          resolveRolePromise(
+            promise = pendingPromise,
+            detailed = isDetailed,
+            isDefaultSmsApp = granted,
+            alreadyDefault = false,
+            promptShown = true,
+            activityResultReceived = true,
+            resultCode = payload.resultCode
+          )
+        }
       }
     }
 
@@ -109,40 +253,55 @@ class AndroidIngestModule : Module() {
       IngestPendingQueue.isDefaultSmsApp(context)
     }
 
-    AsyncFunction("requestDefaultSmsRole") { promise: Promise ->
+    Function("isDefaultSmsRoleSupported") {
       val ctx = context
-      if (IngestPendingQueue.isDefaultSmsApp(ctx)) {
-        promise.resolve(true)
-        return@AsyncFunction
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val roleManager = ctx.getSystemService(RoleManager::class.java)
+        if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_SMS)) {
+          return@Function true
+        }
       }
-
-      val activity = appContext.currentActivity
-      if (activity == null) {
-        promise.resolve(false)
-        return@AsyncFunction
+      val legacyIntent = Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT).apply {
+        putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, ctx.packageName)
       }
+      legacyIntent.resolveActivity(ctx.packageManager) != null
+    }
 
-      try {
-        pendingDefaultSmsPromise?.resolve(false)
-        pendingDefaultSmsPromise = promise
+    Function("hasResolvedDefaultSmsPrompt") {
+      hasResolvedDefaultSmsPromptInSession || IngestPendingQueue.isDefaultSmsApp(context)
+    }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-          val roleManager = ctx.getSystemService(RoleManager::class.java)
-          if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_SMS)) {
-            val roleIntent = roleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)
-            activity.startActivityForResult(roleIntent, REQ_CODE_DEFAULT_SMS_ROLE)
-            return@AsyncFunction
+    AsyncFunction("requestDefaultSmsRole") { promise: Promise ->
+      launchDefaultSmsRoleRequest(promise, detailed = false)
+    }
+
+    AsyncFunction("requestDefaultSmsRoleDetailed") { promise: Promise ->
+      launchDefaultSmsRoleRequest(promise, detailed = true)
+    }
+
+    Function("openDefaultSmsSettings") {
+      val ctx = context
+      val candidates = listOf(
+        Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
+        Intent(
+          Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+          Uri.fromParts("package", ctx.packageName, null)
+        )
+      )
+      val currentActivity = appContext.currentActivity
+      for (candidate in candidates) {
+        try {
+          if (currentActivity != null) {
+            currentActivity.startActivity(candidate)
+          } else {
+            ctx.startActivity(candidate.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
           }
+          return@Function true
+        } catch (_: Throwable) {
+          // Try next settings intent
         }
-
-        val legacyIntent = Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT).apply {
-          putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, ctx.packageName)
-        }
-        activity.startActivityForResult(legacyIntent, REQ_CODE_DEFAULT_SMS_ROLE)
-      } catch (_: Throwable) {
-        pendingDefaultSmsPromise = null
-        promise.resolve(false)
       }
+      false
     }
 
     Function("canPostNotifications") {
