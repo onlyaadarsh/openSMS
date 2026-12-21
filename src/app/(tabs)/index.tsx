@@ -1,34 +1,34 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import {
-    CheckSquare,
-    Mail,
-    MailOpen,
-    Pin,
-    PinOff,
-    Search,
-    Star,
-    Trash2,
-    X
+  CheckSquare,
+  Mail,
+  MailOpen,
+  Pin,
+  PinOff,
+  Search,
+  Star,
+  Trash2,
+  X
 } from 'lucide-react-native';
 
 import {
-    useCallback,
-    useDeferredValue,
-    useEffect,
-    useMemo,
-    useRef,
-    useState,
-    useTransition
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition
 } from 'react';
 
 import {
-    Alert,
-    AppState,
-    FlatList,
-    Pressable,
-    TextInput,
-    View
+  Alert,
+  AppState,
+  FlatList,
+  Pressable,
+  TextInput,
+  View
 } from 'react-native';
 
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -36,23 +36,24 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppText, Sheet, SyncProgressOverlay } from '@/components';
 import { appConfig } from '@/config';
 import {
-    markThreadsUnread,
-    prefetchChatThread,
-    setMessagesStarred,
-    useLiveConversationThreads,
-    useLiveFavoriteMessages
+  markAllRead,
+  markThreadsUnread,
+  prefetchChatThread,
+  setMessagesStarred,
+  useLiveConversationThreads,
+  useLiveFavoriteMessages
 } from '@/db';
 
 import {
-    type BridgePermissionState,
-    deleteThreadsEverywhere,
-    drainPendingQueue,
-    getNativePermissionState,
-    markConversationRead,
-    requestPostNotificationPermission,
-    resolveContactDisplayName,
-    runHistoricalBackfill,
-    useContactDirectory,
+  type BridgePermissionState,
+  deleteThreadsEverywhere,
+  drainPendingQueue,
+  getNativePermissionState,
+  markConversationRead,
+  requestPostNotificationPermission,
+  resolveContactDisplayName,
+  runHistoricalBackfill,
+  useContactDirectory,
 } from '@/services';
 
 import { FilterChipStrip } from '@/components/filter/FilterChipStrip';
@@ -70,6 +71,7 @@ export default function MessagesScreen() {
   const { theme } = useTheme();
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
   const bumpMessageVersion = useAppStore((s) => s.bumpMessageVersion);
+  const bumpAllReadMessage = useAppStore((s) => s.bumpAllReadMessage);
   const setInitialBackfillDone = useAppStore((s) => s.setInitialBackfillDone);
   const hasPromptedNotificationPermission = useAppStore(
     (s) => s.hasPromptedNotificationPermission
@@ -622,6 +624,22 @@ export default function MessagesScreen() {
               <Mail size={18} color={theme.colors.primary} />
               <AppText variant="body" weight="600">
                 {actionThread.isUnread ? 'Mark as read' : 'Mark as unread'}
+              </AppText>
+            </Pressable>
+
+            <Pressable
+              onPress={async () => {
+                setActionThread(null);
+                Haptics.selectionAsync().catch(() => { });
+                const changed = await markAllRead();
+                if (changed > 0) {
+                  bumpAllReadMessage();
+                }
+              }}
+              className="flex-row items-center gap-3 rounded-2xl border border-border bg-elevated px-4 py-3.5 active:opacity-75">
+              <MailOpen size={18} color={theme.colors.primary} />
+              <AppText variant="body" weight="600">
+                Mark All Read
               </AppText>
             </Pressable>
 

@@ -2,44 +2,44 @@ import { and, desc, eq, gte, inArray, lte, or, sql } from 'drizzle-orm';
 
 import { appConfig } from '@/config';
 import {
-    classifySelfTransferHeuristic,
-    computeEnrichmentPatch,
-    findDuplicateTransaction,
-    findPairedSelfTransfers,
-    parseMessage,
-    type ParseResult,
-    type RawInputMessage,
-    resolveCategoryId,
-    type SelfTransferStatus,
+  classifySelfTransferHeuristic,
+  computeEnrichmentPatch,
+  findDuplicateTransaction,
+  findPairedSelfTransfers,
+  parseMessage,
+  type ParseResult,
+  type RawInputMessage,
+  resolveCategoryId,
+  type SelfTransferStatus,
 } from '@/parser';
 
 import {
-    daysAgoMs,
-    endOfMonthMs,
-    formatShortDate,
-    isWithinMinutes,
-    previousMonthRangeMs,
-    startOfDayMs,
-    startOfMonthMs,
+  daysAgoMs,
+  endOfMonthMs,
+  formatShortDate,
+  isWithinMinutes,
+  previousMonthRangeMs,
+  startOfDayMs,
+  startOfMonthMs,
 } from '@/utils/date';
 import { isEmergencyAlertMessage } from '@/utils/emergencyAlerts';
 import {
-    type ExportableTransaction,
-    type FullBackupPayload,
+  type ExportableTransaction,
+  type FullBackupPayload,
 } from '@/utils/exportFormat';
 import { computeMessageFingerprint } from '@/utils/hash';
 import { expandThreadAddressVariants, normalizeThreadAddress } from '@/utils/phone';
 
 import { db } from './client';
 import {
-    type AccountRow,
-    accounts,
-    categories,
-    type CategoryRow,
-    merchantRules,
-    type RawMessageRow,
-    rawMessages,
-    transactions,
+  type AccountRow,
+  accounts,
+  categories,
+  type CategoryRow,
+  merchantRules,
+  type RawMessageRow,
+  rawMessages,
+  transactions,
 } from './schema';
 
 export async function ensureBaseSeeds(): Promise<void> {
@@ -641,6 +641,15 @@ export async function markThreadsUnread(threadAddresses: string[]): Promise<numb
     .set({ isRead: false })
     .where(inArray(rawMessages.id, idList));
   return Number((res as { changes?: number } | undefined)?.changes ?? idList.length);
+}
+
+export async function markAllRead(): Promise<number> {
+  const res = await db
+    .update(rawMessages)
+    .set({ isRead: true })
+    .where(eq(rawMessages.isRead, false));
+
+  return Number((res as { changes?: number } | undefined)?.changes ?? 0);
 }
 
 export async function setMessagesStarred(

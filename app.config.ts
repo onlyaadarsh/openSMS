@@ -13,7 +13,7 @@ function resolveAppVariant(): AppVariant {
 export default ({ config }: ConfigContext): ExpoConfig => {
   const variant = resolveAppVariant();
   const basePackage = config.android?.package ?? 'com.billionlogic.opensms';
-  const baseName = config.name ?? 'openSMS';
+  const baseName = config.name ?? 'OpenSMS';
   const baseSlug = config.slug ?? 'opensms';
 
   const variantConfig: Record<

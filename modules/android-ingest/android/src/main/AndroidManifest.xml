@@ -53,6 +53,34 @@
       </intent-filter>
     </receiver>
 
+    <!-- Notification inline reply receiver -->
+    <receiver
+      android:name="dev.opensms.ingest.SmsReplyReceiver"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="dev.opensms.ACTION_NOTIFICATION_REPLY" />
+      </intent-filter>
+    </receiver>
+
+    <!-- Notification Mark as Read & Delete receiver -->
+    <receiver
+      android:name="dev.opensms.ingest.SmsActionReceiver"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="dev.opensms.ACTION_MARK_READ" />
+        <action android:name="dev.opensms.ACTION_DELETE_SMS" />
+      </intent-filter>
+    </receiver>
+
+    <!-- Real carrier accept/reject callback for outgoing SMS -->
+    <receiver
+      android:name="dev.opensms.ingest.SmsSentReceiver"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="dev.opensms.ACTION_SMS_SENT" />
+      </intent-filter>
+    </receiver>
+
     <!-- 3/4 Mandatory Default SMS Component: RESPOND_VIA_MESSAGE -->
     <service
       android:name="dev.opensms.ingest.HeadlessSmsSendService"
