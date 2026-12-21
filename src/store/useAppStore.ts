@@ -31,6 +31,7 @@ interface AppStoreState {
   backgroundSyncPhase: BackgroundSyncPhase;
   dataVersion: number;
   messageVersion: number;
+  readStateVersion: number;
   parserMigrationVersion: number;
   preferredSimSubscriptionId: number | null;
   pinnedThreads: string[];
@@ -54,6 +55,7 @@ interface AppStoreState {
   ) => void;
   bumpDataVersion: () => void;
   bumpMessageVersion: () => void;
+  bumpAllReadMessage: () => void;
   resetAppState: () => void;
 }
 
@@ -70,6 +72,7 @@ export const useAppStore = create<AppStoreState>()(
       backgroundSyncPhase: 'idle',
       dataVersion: 0,
       messageVersion: 0,
+      readStateVersion: 0,
       parserMigrationVersion: 0,
       preferredSimSubscriptionId: null,
       pinnedThreads: [],
@@ -160,6 +163,10 @@ export const useAppStore = create<AppStoreState>()(
       bumpMessageVersion: () =>
         set((s) => ({
           messageVersion: s.messageVersion + 1,
+        })),
+      bumpAllReadMessage: () =>
+        set((s) => ({
+          readStateVersion: s.readStateVersion + 1,
         })),
       resetAppState: () =>
         set((s) => ({
