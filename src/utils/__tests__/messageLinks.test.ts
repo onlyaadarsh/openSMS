@@ -24,4 +24,22 @@ describe('splitMessageLinks', () => {
       { text: '). support@example.com' },
     ]);
   });
+
+  it('does not link non-URL dot-separated SMS text like 632351092268.Bal or details.IPRUMF', () => {
+    expect(
+      splitMessageLinks('UPI:632351092268.Bal INR 62.66. Refer (www.icicipruamc.com) for BER details.IPRUMF')
+    ).toEqual([
+      { text: 'UPI:632351092268.Bal INR 62.66. Refer (' },
+      { text: 'www.icicipruamc.com', href: 'https://www.icicipruamc.com' },
+      { text: ') for BER details.IPRUMF' },
+    ]);
+
+    expect(splitMessageLinks('Check sbi.co.in or bit.ly/abc123 and done.In')).toEqual([
+      { text: 'Check ' },
+      { text: 'sbi.co.in', href: 'https://sbi.co.in' },
+      { text: ' or ' },
+      { text: 'bit.ly/abc123', href: 'https://bit.ly/abc123' },
+      { text: ' and done.In' },
+    ]);
+  });
 });

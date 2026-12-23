@@ -62,13 +62,14 @@
       </intent-filter>
     </receiver>
 
-    <!-- Notification Mark as Read & Delete receiver -->
+    <!-- Notification Mark as Read, Delete & Copy OTP receiver -->
     <receiver
       android:name="dev.opensms.ingest.SmsActionReceiver"
       android:exported="false">
       <intent-filter>
         <action android:name="dev.opensms.ACTION_MARK_READ" />
         <action android:name="dev.opensms.ACTION_DELETE_SMS" />
+        <action android:name="dev.opensms.ACTION_COPY_OTP" />
       </intent-filter>
     </receiver>
 

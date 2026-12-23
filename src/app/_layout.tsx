@@ -133,7 +133,7 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
       }
       const res = await syncPendingNativeEvents();
       if (!mounted) return;
-      if (didMigrate || res.inserted + res.deduplicated + res.otp + res.bill > 0) {
+      if (didMigrate || res.inserted + res.deduplicated + res.otp + res.bill + res.actionsApplied > 0) {
         bumpDataVersion();
       }
       setDbReady(true);
@@ -159,7 +159,7 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
 
     syncPendingNativeEvents()
       .then((res) => {
-        if (res.inserted + res.deduplicated + res.otp + res.bill > 0) {
+        if (res.inserted + res.deduplicated + res.otp + res.bill + res.actionsApplied > 0) {
           bumpDataVersion();
         }
       })
@@ -180,7 +180,7 @@ function AppRootNavigator({ readyDb }: { readyDb: OpenSmsDatabase }) {
         }
         syncPendingNativeEvents()
           .then((res) => {
-            if (res.inserted + res.deduplicated + res.otp + res.bill > 0) {
+            if (res.inserted + res.deduplicated + res.otp + res.bill + res.actionsApplied > 0) {
               bumpDataVersion();
             }
           })

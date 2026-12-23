@@ -8,6 +8,7 @@ import type {
   DeleteSystemSmsResult,
   EmergencyAlertNativeRecord,
   NativeIncomingMessagePayload,
+  NativeNotificationActionPayload,
   NotificationPreferencesNativeInput,
   SendMmsNativeResult,
   SendSmsNativeResult,
@@ -28,6 +29,7 @@ export declare class AndroidIngestNativeModule extends NativeModule<AndroidInges
     limit?: number
   ): Promise<NativeIncomingMessagePayload[]>;
   drainPendingQueue(): Promise<NativeIncomingMessagePayload[]>;
+  drainPendingNotificationActions(): Promise<NativeNotificationActionPayload[]>;
   getSimCards(): Promise<SimCardsNativeResult>;
   sendSms(
     addresses: string[],

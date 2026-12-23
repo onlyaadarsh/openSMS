@@ -15,7 +15,7 @@ export type NativeIncomingMessagePayload = {
 };
 
 export type SendSmsNativeResult = {
-  status: 'sent' | 'failed';
+  status: 'sending' | 'sent' | 'failed';
   persistedToSystem: boolean;
   systemSmsIds: string[];
   recipientCount: number;
@@ -77,6 +77,15 @@ export type DefaultSmsRoleRequestResult = {
   resultCode: number;
 };
 
+export type NativeNotificationActionPayload = {
+  type: 'mark_read' | 'delete';
+  address: string;
+  systemSmsId?: string | null;
+  body?: string | null;
+  receivedAt?: number | null;
+};
+
 export type AndroidIngestModuleEvents = {
   onIncomingMessage: (params: NativeIncomingMessagePayload) => void;
+  onNotificationAction: (params: NativeNotificationActionPayload) => void;
 };

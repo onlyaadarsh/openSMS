@@ -5,6 +5,7 @@ import type {
   DefaultSmsRoleRequestResult,
   DeleteSystemSmsResult,
   NativeIncomingMessagePayload,
+  NativeNotificationActionPayload,
   SendMmsNativeResult,
   SendSmsNativeResult,
   SimCardsNativeResult,
@@ -54,6 +55,10 @@ class AndroidIngestWebModule extends NativeModule<AndroidIngestModuleEvents> {
   }
 
   async drainPendingQueue(): Promise<NativeIncomingMessagePayload[]> {
+    return [];
+  }
+
+  async drainPendingNotificationActions(): Promise<NativeNotificationActionPayload[]> {
     return [];
   }
 

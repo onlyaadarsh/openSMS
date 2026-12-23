@@ -242,7 +242,9 @@ internal object SmsNotificationHelper {
           context: Context,
           address: String,
           body: String,
-          isMms: Boolean = false
+          isMms: Boolean = false,
+          systemSmsId: String? = null,
+          receivedAt: Long = System.currentTimeMillis()
   ) {
     if (!hasPostNotificationsPermission(context)) return
 
@@ -277,10 +279,15 @@ internal object SmsNotificationHelper {
                       .setAutoCancel(true)
                       .setContentIntent(pendingIntent)
 
+      val otpCode = if (!isMms) extractOtpCode(previewText) else null
       if (address.isNotBlank() && address != "MMS Message") {
-        builder.addAction(createReplyAction(appCtx, address, notifId))
-        builder.addAction(createMarkReadAction(appCtx, address, notifId))
-        builder.addAction(createDeleteAction(appCtx, address, notifId))
+        if (otpCode != null) {
+          builder.addAction(createCopyOtpAction(appCtx, address, notifId, otpCode, systemSmsId))
+        } else {
+          builder.addAction(createReplyAction(appCtx, address, notifId))
+        }
+        builder.addAction(createMarkReadAction(appCtx, address, notifId, systemSmsId))
+        builder.addAction(createDeleteAction(appCtx, address, notifId, systemSmsId, previewText, receivedAt))
       }
 
       if (prefs.showOnLockScreen) {
@@ -376,17 +383,22 @@ internal object SmsNotificationHelper {
       val appCtx = context.applicationContext
       val manager = NotificationManagerCompat.from(appCtx)
       val key = threadKey(address)
-      manager.cancel("sms:$key", key.hashCode())
+      val primaryTag = "sms:$key"
+      manager.cancel(primaryTag, key.hashCode())
       val rawKey = address.trim().lowercase()
-      if (rawKey.isNotEmpty() && rawKey != key) {
-        manager.cancel("sms:$rawKey", rawKey.hashCode())
+      val rawTag = if (rawKey.isNotEmpty() && rawKey != key) "sms:$rawKey" else null
+      if (rawTag != null) {
+        manager.cancel(rawTag, rawKey.hashCode())
       }
 
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
         val sysManager = appCtx.getSystemService(NotificationManager::class.java)
         val remainingChildren =
                 sysManager?.activeNotifications?.count { sbn ->
-                  sbn.id != SUMMARY_ID && sbn.notification.group == GROUP_KEY
+                  sbn.id != SUMMARY_ID &&
+                          sbn.notification.group == GROUP_KEY &&
+                          sbn.tag != primaryTag &&
+                          (rawTag == null || sbn.tag != rawTag)
                 }
                         ?: 0
         if (remainingChildren == 0) {
@@ -417,7 +429,8 @@ internal object SmsNotificationHelper {
               PendingIntent.FLAG_UPDATE_CURRENT
             }
 
-    val replyPendingIntent = PendingIntent.getBroadcast(appCtx, requestCode, replyIntent, flags)
+    val replyPendingIntent =
+            PendingIntent.getBroadcast(appCtx, requestCode * 31 + 1, replyIntent, flags)
 
     return NotificationCompat.Action.Builder(
                     R.drawable.ic_sms_notification,
@@ -432,18 +445,20 @@ internal object SmsNotificationHelper {
   private fun createMarkReadAction(
           appCtx: Context,
           address: String,
-          requestCode: Int
+          requestCode: Int,
+          systemSmsId: String?
   ): NotificationCompat.Action {
     val intent =
             Intent(appCtx, SmsActionReceiver::class.java).apply {
               action = SmsActionReceiver.ACTION_MARK_READ
               putExtra(SmsActionReceiver.EXTRA_ADDRESS, address)
+              if (systemSmsId != null) putExtra(SmsActionReceiver.EXTRA_SYSTEM_SMS_ID, systemSmsId)
             }
 
     val pendingIntent =
             PendingIntent.getBroadcast(
                     appCtx,
-                    requestCode + 1,
+                    requestCode * 31 + 2,
                     intent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -459,18 +474,24 @@ internal object SmsNotificationHelper {
   private fun createDeleteAction(
           appCtx: Context,
           address: String,
-          requestCode: Int
+          requestCode: Int,
+          systemSmsId: String?,
+          body: String,
+          receivedAt: Long
   ): NotificationCompat.Action {
     val intent =
             Intent(appCtx, SmsActionReceiver::class.java).apply {
               action = SmsActionReceiver.ACTION_DELETE
               putExtra(SmsActionReceiver.EXTRA_ADDRESS, address)
+              if (systemSmsId != null) putExtra(SmsActionReceiver.EXTRA_SYSTEM_SMS_ID, systemSmsId)
+              putExtra(SmsActionReceiver.EXTRA_BODY, body)
+              putExtra(SmsActionReceiver.EXTRA_RECEIVED_AT, receivedAt)
             }
 
     val pendingIntent =
             PendingIntent.getBroadcast(
                     appCtx,
-                    requestCode + 2,
+                    requestCode * 31 + 3,
                     intent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -481,5 +502,72 @@ internal object SmsNotificationHelper {
                     pendingIntent
             )
             .build()
+  }
+
+  private fun createCopyOtpAction(
+          appCtx: Context,
+          address: String,
+          requestCode: Int,
+          otpCode: String,
+          systemSmsId: String?
+  ): NotificationCompat.Action {
+    val intent =
+            Intent(appCtx, SmsActionReceiver::class.java).apply {
+              action = SmsActionReceiver.ACTION_COPY_OTP
+              putExtra(SmsActionReceiver.EXTRA_ADDRESS, address)
+              putExtra(SmsActionReceiver.EXTRA_OTP_CODE, otpCode)
+              if (systemSmsId != null) putExtra(SmsActionReceiver.EXTRA_SYSTEM_SMS_ID, systemSmsId)
+            }
+
+    val pendingIntent =
+            PendingIntent.getBroadcast(
+                    appCtx,
+                    requestCode * 31 + 4,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+    return NotificationCompat.Action.Builder(
+                    R.drawable.ic_sms_notification,
+                    "Copy $otpCode",
+                    pendingIntent
+            )
+            .build()
+  }
+
+  private val OTP_KEYWORD_REGEX =
+          Regex(
+                  "\\b(otp|one[\\s-]?time\\s*password|verification\\s*code|security\\s*code|auth(?:entication)?\\s*code|login\\s*code|2fa|passcode|do\\s+not\\s+share\\s+(?:this\\s+)?(?:otp|code|pin))\\b",
+                  RegexOption.IGNORE_CASE
+          )
+
+  private val OTP_CODE_REGEXES =
+          listOf(
+                  Regex(
+                          "\\b(\\d{4,8})\\s+is\\s+(?:(?:your|the|a|an)\\s+)?(?:[A-Za-z0-9._&-]+\\s+){0,3}(?:otp|one[\\s-]?time\\s*password|verification\\s*code|security\\s*code|auth(?:entication)?\\s*code|login\\s*code|code|passcode|pin)\\b",
+                          RegexOption.IGNORE_CASE
+                  ),
+                  Regex(
+                          "\\b(?:otp|verification\\s*code|security\\s*code|auth\\s*code|login\\s*code|code|passcode)\\s*(?:is|:|-)?\\s*[*#]?(\\d{4,8})(?!\\.\\d)\\b",
+                          RegexOption.IGNORE_CASE
+                  ),
+                  Regex(
+                          "\\buse\\s+(?:otp\\s+|code\\s+)?(\\d{4,8})\\s+(?:as|to|for)\\b",
+                          RegexOption.IGNORE_CASE
+                  ),
+                  Regex(
+                          "\\b(?:otp|one[\\s-]?time\\s*password|verification\\s*code|security\\s*code|passcode)\\b[^.\\n]{1,48}?\\b(?:is|:)\\s*[*#]?(\\d{4,8})(?!\\.\\d)\\b",
+                          RegexOption.IGNORE_CASE
+                  )
+          )
+
+  internal fun extractOtpCode(body: String): String? {
+    if (!OTP_KEYWORD_REGEX.containsMatchIn(body)) return null
+    for (regex in OTP_CODE_REGEXES) {
+      val match = regex.find(body)
+      val code = match?.groupValues?.getOrNull(1)?.trim()
+      if (!code.isNullOrEmpty()) return code
+    }
+    return null
   }
 }

@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 
 import { appConfig } from '@/config';
 import {
@@ -156,6 +156,17 @@ export interface IngestOutcome {
   rawMessageId?: number;
 }
 
+function shouldTransitionDeliveryStatus(
+  current: string | null | undefined,
+  incoming: string | null | undefined
+): incoming is 'sending' | 'sent' | 'delivered' | 'failed' {
+  if (!incoming || incoming === current) return false;
+  if (incoming === 'delivered') return current !== 'delivered';
+  if (incoming === 'failed') return current === 'sending' || current === 'sent';
+  if (incoming === 'sent') return current === 'sending';
+  return false;
+}
+
 /**
  * Parses an incoming SMS, MMS, or notification and inserts the raw_messages row and
  * (when applicable) deduplicated transaction + account balance atomically in SQLite.
@@ -200,7 +211,13 @@ export async function insertRawMessageAndTransaction(
       .limit(1)
       .get();
 
-    if (!duplicateRaw && direction === 'outbound' && msg.deliveryStatus === 'delivered') {
+    if (
+      !duplicateRaw &&
+      direction === 'outbound' &&
+      (msg.deliveryStatus === 'sent' ||
+        msg.deliveryStatus === 'delivered' ||
+        msg.deliveryStatus === 'failed')
+    ) {
       duplicateRaw = tx
         .select({
           id: rawMessages.id,
@@ -215,7 +232,10 @@ export async function insertRawMessageAndTransaction(
             eq(rawMessages.threadAddress, threadAddress),
             eq(rawMessages.body, msg.body),
             gte(rawMessages.receivedAt, msg.receivedAt - 300_000),
-            inArray(rawMessages.deliveryStatus, ['sending', 'sent'])
+            inArray(rawMessages.deliveryStatus, ['sending', 'sent']),
+            msg.systemSmsId
+              ? or(isNull(rawMessages.systemSmsId), eq(rawMessages.systemSmsId, msg.systemSmsId))
+              : sql`1 = 1`
           )
         )
         .orderBy(desc(rawMessages.receivedAt))
@@ -224,20 +244,21 @@ export async function insertRawMessageAndTransaction(
     }
 
     if (duplicateRaw) {
-      if (
-        direction === 'outbound' &&
-        msg.deliveryStatus === 'delivered' &&
-        duplicateRaw.deliveryStatus !== 'delivered'
-      ) {
-        tx.update(rawMessages)
-          .set({
-            deliveryStatus: 'delivered',
-            ...(msg.systemSmsId && !duplicateRaw.systemSmsId
-              ? { systemSmsId: msg.systemSmsId }
-              : {}),
-          })
-          .where(eq(rawMessages.id, duplicateRaw.id))
-          .run();
+      if (direction === 'outbound') {
+        const shouldUpdateStatus = shouldTransitionDeliveryStatus(
+          duplicateRaw.deliveryStatus,
+          msg.deliveryStatus
+        );
+        const shouldBackfillSysId = Boolean(msg.systemSmsId && !duplicateRaw.systemSmsId);
+        if (shouldUpdateStatus || shouldBackfillSysId) {
+          tx.update(rawMessages)
+            .set({
+              ...(shouldUpdateStatus ? { deliveryStatus: msg.deliveryStatus } : {}),
+              ...(shouldBackfillSysId ? { systemSmsId: msg.systemSmsId } : {}),
+            })
+            .where(eq(rawMessages.id, duplicateRaw.id))
+            .run();
+        }
       }
       if (
         (duplicateRaw.bucket === 'personal' || duplicateRaw.bucket === 'promo') &&
@@ -701,6 +722,74 @@ export async function deleteMessagesByIds(
     receivedAt: r.receivedAt,
     systemSmsId: r.systemSmsId,
   }));
+}
+
+export async function deleteMessageByNativeAction(params: {
+  address: string;
+  systemSmsId?: string | null;
+  body?: string | null;
+  receivedAt?: number | null;
+}): Promise<number> {
+  const cleanSysId = params.systemSmsId?.trim();
+  if (cleanSysId) {
+    const bySysId = await db
+      .select({ id: rawMessages.id })
+      .from(rawMessages)
+      .where(eq(rawMessages.systemSmsId, cleanSysId));
+    if (bySysId.length > 0) {
+      const ids = bySysId.map((r) => r.id);
+      db.transaction((tx) => {
+        tx.delete(rawMessages).where(inArray(rawMessages.id, ids)).run();
+      });
+      return ids.length;
+    }
+  }
+
+  const variants = expandThreadAddressVariants(params.address);
+  if (variants.length === 0) return 0;
+
+  const whereThread =
+    variants.length === 1
+      ? sql`(${rawMessages.threadAddress} = ${variants[0]} OR ${rawMessages.sender} = ${variants[0]})`
+      : sql`(${inArray(rawMessages.threadAddress, variants)} OR ${inArray(rawMessages.sender, variants)})`;
+
+  const candidates = await db
+    .select({
+      id: rawMessages.id,
+      body: rawMessages.body,
+      receivedAt: rawMessages.receivedAt,
+      direction: rawMessages.direction,
+    })
+    .from(rawMessages)
+    .where(whereThread)
+    .orderBy(desc(rawMessages.receivedAt))
+    .limit(25);
+
+  if (candidates.length === 0) return 0;
+
+  const cleanBody = params.body?.trim();
+  const targetTs =
+    typeof params.receivedAt === 'number' && params.receivedAt > 0 ? params.receivedAt : null;
+
+  let match = candidates.find((c) => {
+    const bodyOk = !cleanBody || c.body.trim() === cleanBody;
+    const tsOk = targetTs === null || Math.abs(c.receivedAt - targetTs) <= 10_000;
+    return bodyOk && tsOk;
+  });
+
+  if (!match && cleanBody) {
+    match = candidates.find((c) => c.body.trim() === cleanBody);
+  }
+  if (!match) {
+    match = candidates.find((c) => c.direction === 'inbound') ?? candidates[0];
+  }
+  if (!match) return 0;
+
+  const matchId = match.id;
+  db.transaction((tx) => {
+    tx.delete(rawMessages).where(eq(rawMessages.id, matchId)).run();
+  });
+  return 1;
 }
 
 export async function deleteThreadsByAddresses(threadAddresses: string[]): Promise<{

@@ -37,6 +37,9 @@ interface CompiledParserRules {
   transferContextRe: RegExp;
   p2pCreditContextRe: RegExp;
 
+  // Message Url Pattern
+  messageUrlPatternRe: RegExp,
+
   genericMerchantNames: Set<string>;
 }
 
@@ -44,7 +47,7 @@ let lastSource: typeof PARSER_CONFIG | null = null;
 let cachedRules: CompiledParserRules | null = null;
 
 export function getParserRules(): CompiledParserRules {
-  const cfg = useConfigStore.getState().config.parser;
+  const cfg = useConfigStore.getState().config.parser; // this data is come for the server.
 
   if (cachedRules && lastSource === cfg) {
     return cachedRules;
@@ -110,6 +113,7 @@ export function getParserRules(): CompiledParserRules {
     genericMerchantNames: new Set(
       cfg.genericMerchantNames.map((name) => name.toLowerCase().trim())
     ),
+    messageUrlPatternRe: safeRegex(cfg.messageURLPattern, PARSER_CONFIG.messageURLPattern, 'gi'), // either load server parser config or LOCAL PARSER_CONFIG.
   };
 
   return cachedRules;
