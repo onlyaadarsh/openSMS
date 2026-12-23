@@ -185,7 +185,7 @@ class AndroidIngestModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("AndroidIngest")
 
-    Events("onIncomingMessage")
+    Events("onIncomingMessage", "onNotificationAction")
 
     OnStartObserving {
       IngestPendingQueue.setForeground(true)
@@ -196,9 +196,19 @@ class AndroidIngestModule : Module() {
         sendEvent("onIncomingMessage", payload.toMap())
         true
       }
+      IngestPendingQueue.setActionEmitter { action ->
+        if (!appContext.hasActiveReactInstance) {
+          return@setActionEmitter false
+        }
+        sendEvent("onNotificationAction", action.toMap())
+        true
+      }
     }
 
-    OnStopObserving { IngestPendingQueue.setEmitter(null) }
+    OnStopObserving {
+      IngestPendingQueue.setEmitter(null)
+      IngestPendingQueue.setActionEmitter(null)
+    }
 
     OnActivityEntersForeground { IngestPendingQueue.setForeground(true) }
 
@@ -207,6 +217,7 @@ class AndroidIngestModule : Module() {
     OnDestroy {
       IngestPendingQueue.setForeground(false)
       IngestPendingQueue.setEmitter(null)
+      IngestPendingQueue.setActionEmitter(null)
       val pending: List<Pair<Promise, Boolean>>
       synchronized(roleRequestLock) {
         pending = pendingRolePromises.toList()
@@ -439,6 +450,8 @@ class AndroidIngestModule : Module() {
     }
 
     AsyncFunction("drainPendingQueue") { IngestPendingQueue.drain(context) }
+
+    AsyncFunction("drainPendingNotificationActions") { IngestPendingQueue.drainActions(context) }
 
     AsyncFunction("getSimCards") {
       val ctx = context

@@ -4,6 +4,7 @@ import { AppState, Linking, type Permission, PermissionsAndroid, Platform } from
 import { appConfig } from '@/config';
 import {
   type BatchIngestSummary,
+  deleteMessageByNativeAction,
   deleteMessagesByIds,
   deleteThreadsByAddresses,
   ensureBaseSeeds,
@@ -24,6 +25,7 @@ import { toDialableAddress } from '@/utils/phone';
 import type {
   AndroidIngestNativeModule,
   NativeIncomingMessagePayload,
+  NativeNotificationActionPayload,
   SimCardInfo,
   SimCardsNativeResult,
 } from '../../modules/android-ingest';
@@ -31,6 +33,7 @@ import type {
 export type {
   AndroidIngestNativeModule,
   NativeIncomingMessagePayload,
+  NativeNotificationActionPayload,
   SimCardInfo,
   SimCardsNativeResult,
 } from '../../modules/android-ingest';
@@ -507,6 +510,49 @@ async function runPipelineBatch(
   return summary;
 }
 
+export async function applyNativeNotificationAction(
+  action: NativeNotificationActionPayload
+): Promise<boolean> {
+  if (!action?.address) return false;
+  return serializeIngestion(async () => {
+    if (action.type === 'mark_read') {
+      const updated = await markThreadMessagesRead(action.address);
+      return updated > 0;
+    }
+    if (action.type === 'delete') {
+      const deleted = await deleteMessageByNativeAction({
+        address: action.address,
+        systemSmsId: action.systemSmsId,
+        body: action.body,
+        receivedAt: action.receivedAt,
+      });
+      return deleted > 0;
+    }
+    return false;
+  });
+}
+
+export async function drainPendingNotificationActions(): Promise<number> {
+  const mod = getAndroidIngestModule();
+  if (!mod || typeof mod.drainPendingNotificationActions !== 'function') {
+    return 0;
+  }
+  try {
+    const actions = await mod.drainPendingNotificationActions();
+    if (!actions || actions.length === 0) {
+      return 0;
+    }
+    let applied = 0;
+    for (const action of actions) {
+      const ok = await applyNativeNotificationAction(action);
+      if (ok) applied++;
+    }
+    return applied;
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * Drains background-captured SMS/MMS/notifications from SharedPreferences and
  * routes them through classifier -> bankParser -> deduplicator -> categorizer -> SQLite.
@@ -531,7 +577,13 @@ export async function drainPendingQueue(): Promise<BatchIngestSummary> {
   }
 }
 
-export const syncPendingNativeEvents = drainPendingQueue;
+export async function syncPendingNativeEvents(): Promise<
+  BatchIngestSummary & { actionsApplied: number }
+> {
+  const summary = await drainPendingQueue();
+  const actionsApplied = await drainPendingNotificationActions();
+  return { ...summary, actionsApplied };
+}
 
 /**
  * Scans historical SMS & MMS messages from Android's standard content://sms + content://mms
@@ -752,13 +804,15 @@ export async function sendConversationMessage(params: {
 
     const res = await mod.sendSms(dialable, body, subId);
     const sysIds = res.systemSmsIds ?? [];
+    const nextStatus = res.status === 'failed' ? 'failed' : 'sending';
     await Promise.all(
-      localIds.map((id, idx) => updateRawMessageDeliveryStatus(id, 'sent', sysIds[idx] ?? null))
+      localIds.map((id, idx) => updateRawMessageDeliveryStatus(id, nextStatus, sysIds[idx] ?? null))
     );
     return {
-      ok: true,
+      ok: res.status !== 'failed',
       messageIds: localIds,
       persistedToSystem: Boolean(res.persistedToSystem),
+      ...(res.status === 'failed' ? { error: 'Failed to send SMS.' } : {}),
     };
   } catch (err) {
     await Promise.all(localIds.map((id) => updateRawMessageDeliveryStatus(id, 'failed')));
@@ -881,12 +935,25 @@ export function subscribeIncomingNativeMessages(
   };
 }
 
+export function subscribeNativeNotificationActions(
+  onAction: (payload: NativeNotificationActionPayload) => void
+): () => void {
+  const mod = getAndroidIngestModule();
+  if (!mod) {
+    return () => {};
+  }
+  const subscription = mod.addListener('onNotificationAction', onAction);
+  return () => {
+    subscription.remove();
+  };
+}
+
 /**
- * Subscribes to live native `onIncomingMessage` events while the app is open
- * and ingests every alert sequentially into local SQLite.
+ * Subscribes to live native `onIncomingMessage` and `onNotificationAction` events
+ * while the app is open and updates local SQLite sequentially.
  */
 export function startNativeIngestionListeners(onIngested: () => void): () => void {
-  return subscribeIncomingNativeMessages((payload) => {
+  const stopMessages = subscribeIncomingNativeMessages((payload) => {
     const raw = normalizeNativePayload(payload);
     if (!raw.body && !raw.mediaUri) return;
 
@@ -901,6 +968,23 @@ export function startNativeIngestionListeners(onIngested: () => void): () => voi
         // Keep listener resilient if an individual payload fails.
       });
   });
+
+  const stopActions = subscribeNativeNotificationActions((action) => {
+    applyNativeNotificationAction(action)
+      .then((changed) => {
+        if (changed) {
+          onIngested();
+        }
+      })
+      .catch(() => {
+        // Keep listener resilient
+      });
+  });
+
+  return () => {
+    stopMessages();
+    stopActions();
+  };
 }
 
 export interface EmergencyAlertItem {

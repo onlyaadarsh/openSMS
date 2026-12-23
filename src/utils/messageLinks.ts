@@ -1,10 +1,27 @@
+import { VALID_BARE_TLDS } from "@/config/message.config";
+import { getParserRules } from "@/config/parser/parserRules";
+
 export interface MessageTextSegment {
   text: string;
   href?: string;
 }
 
-const MESSAGE_URL_PATTERN =
-  /(?:https?:\/\/|www\.)[^\s<>"']+|(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z]{2,}(?::\d+)?(?:\/[^\s<>"']*)?/gi;
+function isValidBareDomain(candidate: string): boolean {
+  const host = candidate.split(/[/:?#]/, 1)[0] ?? '';
+  const labels = host.split('.');
+  if (labels.length < 2) return false;
+
+  const tld = labels[labels.length - 1] ?? '';
+  if (!VALID_BARE_TLDS.has(tld.toLowerCase())) return false;
+
+  // Avoid matching sentence fragments missing a space after '.' (e.g. "details.IPRUMF", "done.To")
+  const isAllUpper = host === host.toUpperCase();
+  if (!isAllUpper && tld !== tld.toLowerCase()) return false;
+
+  // Require at least one letter in the host labels before the TLD (e.g. reject "632351092268.in")
+  const hasLetterBeforeTld = labels.slice(0, -1).some((label) => /[a-z]/i.test(label));
+  return hasLetterBeforeTld;
+}
 
 function trimUrlEnd(candidate: string): string {
   let url = candidate.replace(/[.,!?;:'"`]+$/g, '');
@@ -29,13 +46,18 @@ export function splitMessageLinks(body: string): MessageTextSegment[] {
   const segments: MessageTextSegment[] = [];
   let cursor = 0;
 
-  for (const match of body.matchAll(MESSAGE_URL_PATTERN)) {
+  const messageUrlPattern = getParserRules().messageUrlPatternRe;
+
+  for (const match of body.matchAll(messageUrlPattern)) {
     const start = match.index ?? 0;
     const text = trimUrlEnd(match[0]);
     if (!text) continue;
 
     const isExplicitUrl = /^(?:https?:\/\/|www\.)/i.test(text);
-    if (!isExplicitUrl && /[a-z\d_@.-]/i.test(body[start - 1] ?? '')) continue;
+    if (!isExplicitUrl) {
+      if (/[a-z\d_@.-]/i.test(body[start - 1] ?? '')) continue;
+      if (!isValidBareDomain(text)) continue;
+    }
 
     if (start > cursor) {
       segments.push({ text: body.slice(cursor, start) });

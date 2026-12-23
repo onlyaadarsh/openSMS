@@ -68,6 +68,45 @@ internal data class IngestMessageRecord(
   }
 }
 
+internal data class PendingNotificationAction(
+  val type: String,
+  val address: String,
+  val systemSmsId: String? = null,
+  val body: String? = null,
+  val receivedAt: Long? = null
+) {
+  fun toMap(): Map<String, Any?> = mapOf(
+    "type" to type,
+    "address" to address,
+    "systemSmsId" to systemSmsId,
+    "body" to body,
+    "receivedAt" to receivedAt?.toDouble()
+  )
+
+  fun toJson(): JSONObject = JSONObject().apply {
+    put("type", type)
+    put("address", address)
+    if (systemSmsId != null) put("systemSmsId", systemSmsId)
+    if (body != null) put("body", body)
+    if (receivedAt != null) put("receivedAt", receivedAt)
+  }
+
+  companion object {
+    fun fromJson(obj: JSONObject): PendingNotificationAction? {
+      val type = obj.optString("type", "").trim()
+      val address = obj.optString("address", "").trim()
+      if (type.isEmpty() || address.isEmpty()) return null
+      return PendingNotificationAction(
+        type = type,
+        address = address,
+        systemSmsId = obj.optString("systemSmsId").takeIf { obj.has("systemSmsId") && !obj.isNull("systemSmsId") },
+        body = obj.optString("body").takeIf { obj.has("body") && !obj.isNull("body") },
+        receivedAt = if (obj.has("receivedAt") && !obj.isNull("receivedAt")) obj.optLong("receivedAt") else null
+      )
+    }
+  }
+}
+
 /**
  * Thread-safe event & SharedPreferences queue plus shared Android Telephony helpers
  * used across SMS/MMS BroadcastReceivers and the Expo Module.
@@ -75,7 +114,9 @@ internal data class IngestMessageRecord(
 internal object IngestPendingQueue {
   private const val PREFS_NAME = "android_ingest_pending_queue"
   private const val KEY_EVENTS = "pending_events_json"
+  private const val KEY_ACTIONS = "pending_actions_json"
   private const val MAX_QUEUED_EVENTS = 300
+  private const val MAX_QUEUED_ACTIONS = 150
 
   private val lock = Any()
 
@@ -84,6 +125,9 @@ internal object IngestPendingQueue {
 
   @Volatile
   private var emitter: ((IngestMessageRecord) -> Boolean)? = null
+
+  @Volatile
+  private var actionEmitter: ((PendingNotificationAction) -> Boolean)? = null
 
   fun setForeground(foreground: Boolean) {
     synchronized(lock) {
@@ -94,6 +138,150 @@ internal object IngestPendingQueue {
   fun setEmitter(sink: ((IngestMessageRecord) -> Boolean)?) {
     synchronized(lock) {
       emitter = sink
+    }
+  }
+
+  fun setActionEmitter(sink: ((PendingNotificationAction) -> Boolean)?) {
+    synchronized(lock) {
+      actionEmitter = sink
+    }
+  }
+
+  fun normalizeAddressKey(raw: String): String {
+    val trimmed = raw.trim()
+    val digits = trimmed.filter { it.isDigit() }
+    return if (digits.length >= 7) digits.takeLast(10) else trimmed.lowercase()
+  }
+
+  fun dispatchAction(context: Context, action: PendingNotificationAction) {
+    val sink = actionEmitter
+    if (isForeground && sink != null) {
+      try {
+        if (sink(action)) {
+          return
+        }
+      } catch (_: Throwable) {
+        // Fall back to persistent local queue if React Native cannot accept live event.
+      }
+    }
+    enqueueAction(context.applicationContext, action)
+  }
+
+  private fun enqueueAction(context: Context, action: PendingNotificationAction) {
+    synchronized(lock) {
+      val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      val existingRaw = prefs.getString(KEY_ACTIONS, "[]") ?: "[]"
+      val arr = try {
+        JSONArray(existingRaw)
+      } catch (_: Throwable) {
+        JSONArray()
+      }
+      arr.put(action.toJson())
+
+      val bounded = if (arr.length() > MAX_QUEUED_ACTIONS) {
+        val next = JSONArray()
+        val start = arr.length() - MAX_QUEUED_ACTIONS
+        for (i in start until arr.length()) {
+          next.put(arr.get(i))
+        }
+        next
+      } else {
+        arr
+      }
+      prefs.edit().putString(KEY_ACTIONS, bounded.toString()).apply()
+    }
+  }
+
+  fun drainActions(context: Context): List<Map<String, Any?>> {
+    synchronized(lock) {
+      val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      val raw = prefs.getString(KEY_ACTIONS, "[]") ?: "[]"
+      prefs.edit().remove(KEY_ACTIONS).apply()
+
+      val arr = try {
+        JSONArray(raw)
+      } catch (_: Throwable) {
+        return emptyList()
+      }
+
+      val results = ArrayList<Map<String, Any?>>(arr.length())
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val parsed = PendingNotificationAction.fromJson(obj) ?: continue
+        results.add(parsed.toMap())
+      }
+      return results
+    }
+  }
+
+  fun markPendingMessagesRead(context: Context, address: String) {
+    val targetKey = normalizeAddressKey(address)
+    if (targetKey.isEmpty()) return
+    synchronized(lock) {
+      val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      val raw = prefs.getString(KEY_EVENTS, "[]") ?: "[]"
+      val arr = try {
+        JSONArray(raw)
+      } catch (_: Throwable) {
+        return
+      }
+      var changed = false
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val sender = obj.optString("sender", "")
+        if (normalizeAddressKey(sender) == targetKey && !obj.optBoolean("isRead", false)) {
+          obj.put("isRead", true)
+          changed = true
+        }
+      }
+      if (changed) {
+        prefs.edit().putString(KEY_EVENTS, arr.toString()).apply()
+      }
+    }
+  }
+
+  fun removePendingMessages(
+    context: Context,
+    address: String,
+    systemSmsId: String?,
+    body: String?,
+    receivedAt: Long?
+  ) {
+    val targetKey = normalizeAddressKey(address)
+    val cleanSysId = systemSmsId?.trim()?.takeIf { it.isNotEmpty() }
+    val cleanBody = body?.trim()?.takeIf { it.isNotEmpty() }
+    synchronized(lock) {
+      val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      val raw = prefs.getString(KEY_EVENTS, "[]") ?: "[]"
+      val arr = try {
+        JSONArray(raw)
+      } catch (_: Throwable) {
+        return
+      }
+      val next = JSONArray()
+      var changed = false
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val itemSysId = obj.optString("systemSmsId", "").trim()
+        val itemSenderKey = normalizeAddressKey(obj.optString("sender", ""))
+        val itemBody = obj.optString("body", "").trim()
+        val itemTs = obj.optLong("timestampMillis", 0L)
+        val matchesSysId = cleanSysId != null && itemSysId == cleanSysId
+        val matchesPayload =
+          targetKey.isNotEmpty() &&
+            itemSenderKey == targetKey &&
+            (cleanBody == null || itemBody == cleanBody) &&
+            (receivedAt == null || receivedAt <= 0L || kotlin.math.abs(itemTs - receivedAt) <= 5000L)
+
+        if (matchesSysId || matchesPayload) {
+          changed = true
+          continue
+        }
+        next.put(obj)
+      }
+      if (changed) {
+        prefs.edit().putString(KEY_EVENTS, next.toString()).apply()
+      }
     }
   }
 

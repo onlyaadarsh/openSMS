@@ -72,7 +72,9 @@ class SmsDeliverReceiver : BroadcastReceiver() {
         context = context,
         address = address,
         body = body,
-        isMms = false
+        isMms = false,
+        systemSmsId = sysId,
+        receivedAt = ts
       )
     }
   }

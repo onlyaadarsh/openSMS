@@ -356,6 +356,15 @@ describe('Smart Triage Classifier', () => {
     });
     expect(branded.bucket).toBe('otp');
     expect(branded.otp?.code).toBe('619420');
+
+    const aadhaar = parseMessage({
+      source: 'sms',
+      sender: 'AD-ADHAAR-T',
+      body: '598662 is OTP for Aadhaar (XX8013) (valid for 10 mins) at NIC. Use Aadhaar app/myaadhaar.uidai.gov.in to avail Aadhaar services -UIDAI',
+      receivedAt: NOW,
+    });
+    expect(aadhaar.bucket).toBe('otp');
+    expect(aadhaar.otp?.code).toBe('598662');
   });
 
   it('14. classifies credit card statement and utility bill reminders into bill bucket', () => {

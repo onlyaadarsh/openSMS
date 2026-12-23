@@ -127,7 +127,7 @@ export const PARSER_CONFIG = {
   completedTransactionBillExceptionPattern:
     '\\b(?:total\\s+due|min(?:imum)?\\s+due|due\\s+date)\\b',
   otpCodePatterns: [
-    '\\b(\\d{4,8})\\s+is\\s+(?:your|the)\\s+(?:[A-Za-z0-9._&-]+\\s+){0,3}(?:otp|one[\\s-]?time\\s*password|verification\\s*code|security\\s*code|auth(?:entication)?\\s*code|login\\s*code|code|passcode|pin)\\b',
+    '\\b(\\d{4,8})\\s+is\\s+(?:(?:your|the|a|an)\\s+)?(?:[A-Za-z0-9._&-]+\\s+){0,3}(?:otp|one[\\s-]?time\\s*password|verification\\s*code|security\\s*code|auth(?:entication)?\\s*code|login\\s*code|code|passcode|pin)\\b',
     '\\b(?:otp|verification\\s*code|security\\s*code|auth\\s*code|login\\s*code|code|passcode)\\s*(?:is|:|-)?\\s*[*#]?(\\d{4,8})(?!\\.\\d)\\b',
     '\\buse\\s+(?:otp\\s+|code\\s+)?(\\d{4,8})\\s+(?:as|to|for)\\b',
     '\\b(?:otp|one[\\s-]?time\\s*password|verification\\s*code|security\\s*code|passcode)\\b[^.\\n]{1,48}?\\b(?:is|:)\\s*[*#]?(\\d{4,8})(?!\\.\\d)\\b',
@@ -143,6 +143,8 @@ export const PARSER_CONFIG = {
     '\\b(?:due\\s*(?:date|on|by)|expir(?:es|ing)\\s*on)\\s*(?:is|:|-)?\\s*(\\d{1,2}[-/\\s](?:[A-Za-z]{3,9}|\\d{1,2})(?:[-/\\s]\\d{2,4})?)',
   billIssuerPattern:
     '\\b(?:your\\s+)?([A-Z][A-Za-z0-9 ]{2,24}?)\\s+(?:credit\\s+card|postpaid|broadband|fiber|electricity|gas|water|bill|statement|plan)\\b',
+  messageURLPattern:
+    '(?:https?:\\/\\/|www\\.)[^\\s<>"\']+|(?:[a-z\\d](?:[a-z\\d-]*[a-z\\d])?\\.)+[a-z]{2,}(?::\\d+)?(?:\\/[^\\s<>"\']*)?',
   selfTransferConfirmedWindowMs: 6 * 60 * 60 * 1000,
   selfTransferSuspectedWindowMs: 24 * 60 * 60 * 1000,
   selfTransferAmountTolerance: 1,
