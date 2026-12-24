@@ -46,6 +46,7 @@ import {
 
 import {
   type BridgePermissionState,
+  buildSimLabelMap,
   deleteThreadsEverywhere,
   drainPendingQueue,
   getNativePermissionState,
@@ -54,6 +55,7 @@ import {
   resolveContactDisplayName,
   runHistoricalBackfill,
   useContactDirectory,
+  useSimCards,
 } from '@/services';
 
 import { FilterChipStrip } from '@/components/filter/FilterChipStrip';
@@ -132,6 +134,11 @@ export default function MessagesScreen() {
     );
 
   const pinnedSet = useMemo(() => new Set(pinnedThreads), [pinnedThreads]);
+  const { sims, hasPermission: hasSimPermission } = useSimCards();
+  const simLabelMap = useMemo(
+    () => buildSimLabelMap(sims, hasSimPermission),
+    [sims, hasSimPermission]
+  );
   const todayStart = useMemo(() => startOfDayMs(Date.now()), [threads, favMessages]);
 
   const filteredFavMessages = useMemo(() => {
@@ -545,6 +552,7 @@ export default function MessagesScreen() {
             mutedColor={theme.colors.textMuted}
             hasPermission={Boolean(perms?.readSms || perms?.defaultSmsApp)}
             pinnedSet={pinnedSet}
+            simLabelMap={simLabelMap}
             selectMode={selectMode}
             selectedAddrs={selectedAddrs}
             onRefresh={handlePullRefresh}

@@ -18,6 +18,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
 
     val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
     if (messages.isNullOrEmpty()) return
+    val subscriptionId = IngestPendingQueue.extractSubscriptionId(intent)
 
     val groupedBodies = LinkedHashMap<String, StringBuilder>()
     val groupedTimestamps = HashMap<String, Long>()
@@ -50,7 +51,8 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
           timestampMillis = timestampMillis,
           direction = "inbound",
           isRead = false,
-          deliveryStatus = "received"
+          deliveryStatus = "received",
+          subscriptionId = subscriptionId
         )
       )
     }

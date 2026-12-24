@@ -376,7 +376,8 @@ class AndroidIngestModule : Module() {
                       Telephony.Sms.BODY,
                       Telephony.Sms.DATE,
                       Telephony.Sms.TYPE,
-                      Telephony.Sms.READ
+                      Telephony.Sms.READ,
+                      Telephony.Sms.SUBSCRIPTION_ID
               )
 
       ctx.contentResolver.query(
@@ -399,6 +400,7 @@ class AndroidIngestModule : Module() {
                 val dateIdx = cursor.getColumnIndex(Telephony.Sms.DATE)
                 val typeIdx = cursor.getColumnIndex(Telephony.Sms.TYPE)
                 val readIdx = cursor.getColumnIndex(Telephony.Sms.READ)
+                val subIdIdx = cursor.getColumnIndex(Telephony.Sms.SUBSCRIPTION_ID)
 
                 while (cursor.moveToNext() && collected.size < maxRows) {
                   val id = if (idIdx >= 0) cursor.getLong(idIdx) else 0L
@@ -412,6 +414,10 @@ class AndroidIngestModule : Module() {
                   val isOutbound = type != Telephony.Sms.MESSAGE_TYPE_INBOX
                   val isRead =
                           isOutbound || (if (readIdx >= 0) cursor.getInt(readIdx) == 1 else false)
+                  val subId =
+                          if (subIdIdx >= 0 && !cursor.isNull(subIdIdx))
+                            cursor.getInt(subIdIdx).takeIf { it >= 0 }
+                          else null
                   val status =
                           when (type) {
                             Telephony.Sms.MESSAGE_TYPE_INBOX -> "received"
@@ -432,7 +438,8 @@ class AndroidIngestModule : Module() {
                                   direction = if (isOutbound) "outbound" else "inbound",
                                   isRead = isRead,
                                   deliveryStatus = status,
-                                  systemSmsId = if (id > 0) "sms:$id" else null
+                                  systemSmsId = if (id > 0) "sms:$id" else null,
+                                  subscriptionId = subId
                           )
                   )
                 }

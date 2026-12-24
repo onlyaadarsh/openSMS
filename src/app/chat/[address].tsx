@@ -42,10 +42,12 @@ import {
 import {
     deleteMessagesEverywhere,
     launchSystemMmsFallback,
+    buildSimLabelMap,
     markConversationRead,
     resolveContactDisplayName,
     sendConversationMessage,
     useContactDirectory,
+    useSimCards,
 } from '@/services';
 import { useAppStore } from '@/store';
 import { useTheme } from '@/theme';
@@ -81,6 +83,11 @@ export default function ChatThreadScreen() {
 
   const contactDirectory = useContactDirectory();
   const { nameMap } = contactDirectory;
+  const { sims, hasPermission: hasSimPermission } = useSimCards();
+  const simLabelMap = useMemo(
+    () => buildSimLabelMap(sims, hasSimPermission),
+    [sims, hasSimPermission]
+  );
 
   const [pageSize, setPageSize] = useState(appConfig.db.chatPageSize);
   useEffect(() => {
@@ -363,6 +370,9 @@ export default function ChatThreadScreen() {
         selectMode={selectMode}
         isSelected={selectMode && selectedIds.has(item.id)}
         showDeliveryStatus={showDeliveryStatus}
+        simLabel={
+          item.subscriptionId != null ? simLabelMap[item.subscriptionId] ?? null : null
+        }
         primaryColor={theme.colors.primary}
         positiveColor={theme.colors.positive}
         onPrimaryColor={theme.colors.onPrimary}
@@ -376,6 +386,7 @@ export default function ChatThreadScreen() {
       selectMode,
       selectedIds,
       showDeliveryStatus,
+      simLabelMap,
       theme.colors.primary,
       theme.colors.positive,
       theme.colors.onPrimary,

@@ -22,6 +22,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
 
     val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
     if (messages.isNullOrEmpty()) return
+    val subscriptionId = IngestPendingQueue.extractSubscriptionId(intent)
 
     val groupedBodies = LinkedHashMap<String, StringBuilder>()
     val groupedTimestamps = HashMap<String, Long>()
@@ -51,7 +52,8 @@ class SmsDeliverReceiver : BroadcastReceiver() {
         body = body,
         timestampMillis = ts,
         type = Telephony.Sms.MESSAGE_TYPE_INBOX,
-        read = false
+        read = false,
+        subscriptionId = subscriptionId
       )
 
       IngestPendingQueue.dispatch(
@@ -64,7 +66,8 @@ class SmsDeliverReceiver : BroadcastReceiver() {
           direction = "inbound",
           isRead = false,
           deliveryStatus = "received",
-          systemSmsId = sysId
+          systemSmsId = sysId,
+          subscriptionId = subscriptionId
         )
       )
 
@@ -90,6 +93,7 @@ class MmsDeliverReceiver : BroadcastReceiver() {
     if (intent.action != Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION) return
 
     val previewBody = "[Incoming MMS received — open thread or sync inbox to view attachment]"
+    val subscriptionId = IngestPendingQueue.extractSubscriptionId(intent)
 
     // Notify JS layer so standard Telephony sync / refresh can surface incoming MMS alerts.
     IngestPendingQueue.dispatch(
@@ -101,7 +105,8 @@ class MmsDeliverReceiver : BroadcastReceiver() {
         timestampMillis = System.currentTimeMillis(),
         direction = "inbound",
         isRead = false,
-        deliveryStatus = "received"
+        deliveryStatus = "received",
+        subscriptionId = subscriptionId
       )
     )
 
