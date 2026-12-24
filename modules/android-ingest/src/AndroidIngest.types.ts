@@ -12,6 +12,7 @@ export type NativeIncomingMessagePayload = {
   mediaUri?: string | null;
   mediaMimeType?: string | null;
   systemSmsId?: string | null;
+  subscriptionId?: number | null;
 };
 
 export type SendSmsNativeResult = {

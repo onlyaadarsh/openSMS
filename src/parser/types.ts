@@ -16,6 +16,7 @@ export interface RawInputMessage {
   mediaUri?: string | null;
   mediaMimeType?: string | null;
   systemSmsId?: string | null;
+  subscriptionId?: number | null;
 }
 
 export interface ParsedTransaction {

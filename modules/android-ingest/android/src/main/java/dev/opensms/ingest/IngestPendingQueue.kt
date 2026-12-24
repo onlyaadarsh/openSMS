@@ -21,7 +21,8 @@ internal data class IngestMessageRecord(
   val deliveryStatus: String = "received",
   val mediaUri: String? = null,
   val mediaMimeType: String? = null,
-  val systemSmsId: String? = null
+  val systemSmsId: String? = null,
+  val subscriptionId: Int? = null
 ) {
   fun toMap(): Map<String, Any?> = mapOf(
     "source" to source,
@@ -36,7 +37,8 @@ internal data class IngestMessageRecord(
     "deliveryStatus" to deliveryStatus,
     "mediaUri" to mediaUri,
     "mediaMimeType" to mediaMimeType,
-    "systemSmsId" to systemSmsId
+    "systemSmsId" to systemSmsId,
+    "subscriptionId" to subscriptionId
   )
 
   fun toJson(): JSONObject = JSONObject().apply {
@@ -50,6 +52,7 @@ internal data class IngestMessageRecord(
     if (mediaUri != null) put("mediaUri", mediaUri)
     if (mediaMimeType != null) put("mediaMimeType", mediaMimeType)
     if (systemSmsId != null) put("systemSmsId", systemSmsId)
+    if (subscriptionId != null) put("subscriptionId", subscriptionId)
   }
 
   companion object {
@@ -63,7 +66,12 @@ internal data class IngestMessageRecord(
       deliveryStatus = obj.optString("deliveryStatus", "received"),
       mediaUri = obj.optString("mediaUri").takeIf { obj.has("mediaUri") && !obj.isNull("mediaUri") },
       mediaMimeType = obj.optString("mediaMimeType").takeIf { obj.has("mediaMimeType") && !obj.isNull("mediaMimeType") },
-      systemSmsId = obj.optString("systemSmsId").takeIf { obj.has("systemSmsId") && !obj.isNull("systemSmsId") }
+      systemSmsId = obj.optString("systemSmsId").takeIf { obj.has("systemSmsId") && !obj.isNull("systemSmsId") },
+      subscriptionId = if (obj.has("subscriptionId") && !obj.isNull("subscriptionId")) {
+        obj.optInt("subscriptionId", -1).takeIf { it >= 0 }
+      } else {
+        null
+      }
     )
   }
 }
@@ -353,6 +361,26 @@ internal object IngestPendingQueue {
       }
     }
     return Telephony.Sms.getDefaultSmsPackage(context) == context.packageName
+  }
+
+  fun extractSubscriptionId(intent: android.content.Intent?): Int? {
+    if (intent == null) return null
+    val candidates = listOf(
+      SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX,
+      "subscription",
+      "android.telephony.extra.SUBSCRIPTION_ID"
+    )
+    for (key in candidates) {
+      val subId = intent.getIntExtra(key, SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+      if (subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID && subId >= 0) {
+        return subId
+      }
+      val longSubId = intent.getLongExtra(key, -1L)
+      if (longSubId >= 0 && longSubId <= Int.MAX_VALUE) {
+        return longSubId.toInt()
+      }
+    }
+    return null
   }
 
   fun getSmsManager(context: Context, subscriptionId: Int? = null): SmsManager {

@@ -24,6 +24,7 @@ interface ThreadFeedProps {
     mutedColor: string;
     hasPermission: boolean;
     pinnedSet: Set<string>;
+    simLabelMap?: Record<number, string>;
     selectMode: boolean;
     selectedAddrs: Set<string>;
     onRefresh: () => void;
@@ -49,6 +50,7 @@ interface ThreadRowItemProps {
     preview: string;
     isUnread: boolean;
     isPinned: boolean;
+    simLabel?: string | null;
     selectMode: boolean;
     isSelected: boolean;
     primaryColor: string;
@@ -80,6 +82,7 @@ export const ThreadFeed = memo(function ThreadFeed({
     mutedColor,
     hasPermission,
     pinnedSet,
+    simLabelMap,
     selectMode,
     selectedAddrs,
     onRefresh,
@@ -109,6 +112,10 @@ export const ThreadFeed = memo(function ThreadFeed({
                     : `Photo · ${item.latestMessage.body}`
                 : item.latestMessage.body;
             const preview = isOutbound ? `You: ${rawPreview}` : rawPreview;
+            const simLabel =
+                item.latestMessage.subscriptionId != null
+                    ? simLabelMap?.[item.latestMessage.subscriptionId] ?? null
+                    : null;
 
             return (
                 <ThreadRowItem
@@ -119,6 +126,7 @@ export const ThreadFeed = memo(function ThreadFeed({
                     preview={preview}
                     isUnread={isUnread}
                     isPinned={isPinned}
+                    simLabel={simLabel}
                     selectMode={selectMode}
                     isSelected={isSelected}
                     primaryColor={primaryColor}
@@ -132,6 +140,7 @@ export const ThreadFeed = memo(function ThreadFeed({
             nameMap,
             todayStart,
             pinnedSet,
+            simLabelMap,
             selectMode,
             selectedAddrs,
             primaryColor,
@@ -163,7 +172,7 @@ export const ThreadFeed = memo(function ThreadFeed({
         <FlatList
             key={appliedFilter}
             data={threads}
-            extraData={{ selectMode, selectedAddrs, threads }}
+            extraData={{ selectMode, selectedAddrs, threads, simLabelMap }}
             keyExtractor={keyExtractor}
             renderItem={renderThread}
             onEndReached={onLoadMore}
@@ -258,6 +267,7 @@ const ThreadRowItem = memo(function ThreadRowItem({
     preview,
     isUnread,
     isPinned,
+    simLabel,
     selectMode,
     isSelected,
     primaryColor,
@@ -293,13 +303,26 @@ const ThreadRowItem = memo(function ThreadRowItem({
 
             <View className="flex-1">
                 <View className="flex-row items-center justify-between gap-2">
-                    <AppText
-                        variant="body"
-                        weight={isUnread ? '700' : '600'}
-                        numberOfLines={1}
-                        className="flex-1 text-[15px]">
-                        {displayName}
-                    </AppText>
+                    <View className="flex-1 flex-row items-center gap-1.5">
+                        <AppText
+                            variant="body"
+                            weight={isUnread ? '700' : '600'}
+                            numberOfLines={1}
+                            className="shrink text-[12px]">
+                            {displayName}
+                        </AppText>
+                        {simLabel ? (
+                            <View className="rounded-md border border-border bg-elevated px-1 py-0.3">
+                                <AppText
+                                    variant="caption"
+                                    colorRole="secondary"
+                                    className="font-semibold tracking-[0.2px]"
+                                    style={{ fontSize: 9, lineHeight: 10 }}>
+                                    {simLabel}
+                                </AppText>
+                            </View>
+                        ) : null}
+                    </View>
                     <View className="flex-row items-center gap-1.5">
                         {isPinned ? <Pin size={12} color={primaryColor} /> : null}
                         <AppText

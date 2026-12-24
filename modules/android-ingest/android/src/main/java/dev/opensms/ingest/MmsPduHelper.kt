@@ -188,7 +188,7 @@ internal object MmsPduHelper {
     try {
       context.contentResolver.query(
         mmsUri,
-        arrayOf("_id", "date", "msg_box", "read"),
+        arrayOf("_id", "date", "msg_box", "read", "sub_id"),
         "date >= ?",
         arrayOf(sinceSec.toString()),
         "date DESC"
@@ -197,6 +197,7 @@ internal object MmsPduHelper {
         val dateIdx = cursor.getColumnIndex("date")
         val boxIdx = cursor.getColumnIndex("msg_box")
         val readIdx = cursor.getColumnIndex("read")
+        val subIdIdx = cursor.getColumnIndex("sub_id")
 
         while (cursor.moveToNext() && results.size < maxRows) {
           val mmsId = if (idIdx >= 0) cursor.getLong(idIdx) else continue
@@ -205,6 +206,7 @@ internal object MmsPduHelper {
           val msgBox = if (boxIdx >= 0) cursor.getInt(boxIdx) else Telephony.Mms.MESSAGE_BOX_INBOX
           val isOutbound = msgBox == Telephony.Mms.MESSAGE_BOX_SENT || msgBox == Telephony.Mms.MESSAGE_BOX_OUTBOX
           val isRead = isOutbound || (if (readIdx >= 0) cursor.getInt(readIdx) == 1 else false)
+          val subId = if (subIdIdx >= 0 && !cursor.isNull(subIdIdx)) cursor.getInt(subIdIdx).takeIf { it >= 0 } else null
 
           val addr = resolveMmsAddress(context, mmsId, isOutbound) ?: "MMS"
           val (textBody, imageUri, imageMime) = resolveMmsParts(context, mmsId)
@@ -221,7 +223,8 @@ internal object MmsPduHelper {
               deliveryStatus = if (isOutbound) "sent" else "received",
               mediaUri = imageUri,
               mediaMimeType = imageMime,
-              systemSmsId = "mms:$mmsId"
+              systemSmsId = "mms:$mmsId",
+              subscriptionId = subId
             )
           )
         }

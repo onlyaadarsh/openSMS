@@ -175,6 +175,7 @@ export function normalizeNativePayload(payload: NativeIncomingMessagePayload): R
     mediaUri: payload.mediaUri ?? null,
     mediaMimeType: payload.mediaMimeType ?? null,
     systemSmsId: payload.systemSmsId ?? null,
+    subscriptionId: payload.subscriptionId ?? null,
   };
 }
 
@@ -769,6 +770,7 @@ export async function sendConversationMessage(params: {
   const source: 'sms' | 'mms' = hasMedia ? 'mms' : 'sms';
   const storedBody = body || (hasMedia ? 'Photo attachment' : '');
 
+  const subId = params.subscriptionId ?? null;
   const localIds: number[] = [];
   for (const addr of dialable) {
     const id = await insertOutboundMessage({
@@ -779,12 +781,12 @@ export async function sendConversationMessage(params: {
       mediaMimeType: params.mediaMimeType ?? (hasMedia ? 'image/jpeg' : null),
       deliveryStatus: 'sending',
       receivedAt: now,
+      subscriptionId: subId,
     });
     localIds.push(id);
   }
 
   try {
-    const subId = params.subscriptionId ?? null;
     if (hasMedia) {
       const res = await mod.sendMms(dialable, body, params.mediaUri, subId);
       if (res.status === 'sent') {

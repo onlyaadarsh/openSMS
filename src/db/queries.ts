@@ -201,6 +201,7 @@ export async function insertRawMessageAndTransaction(
         bucket: rawMessages.bucket,
         deliveryStatus: rawMessages.deliveryStatus,
         systemSmsId: rawMessages.systemSmsId,
+        subscriptionId: rawMessages.subscriptionId,
       })
       .from(rawMessages)
       .where(
@@ -224,6 +225,7 @@ export async function insertRawMessageAndTransaction(
           bucket: rawMessages.bucket,
           deliveryStatus: rawMessages.deliveryStatus,
           systemSmsId: rawMessages.systemSmsId,
+          subscriptionId: rawMessages.subscriptionId,
         })
         .from(rawMessages)
         .where(
@@ -244,21 +246,29 @@ export async function insertRawMessageAndTransaction(
     }
 
     if (duplicateRaw) {
+      const shouldBackfillSubId =
+        msg.subscriptionId != null && duplicateRaw.subscriptionId == null;
       if (direction === 'outbound') {
         const shouldUpdateStatus = shouldTransitionDeliveryStatus(
           duplicateRaw.deliveryStatus,
           msg.deliveryStatus
         );
         const shouldBackfillSysId = Boolean(msg.systemSmsId && !duplicateRaw.systemSmsId);
-        if (shouldUpdateStatus || shouldBackfillSysId) {
+        if (shouldUpdateStatus || shouldBackfillSysId || shouldBackfillSubId) {
           tx.update(rawMessages)
             .set({
               ...(shouldUpdateStatus ? { deliveryStatus: msg.deliveryStatus } : {}),
               ...(shouldBackfillSysId ? { systemSmsId: msg.systemSmsId } : {}),
+              ...(shouldBackfillSubId ? { subscriptionId: msg.subscriptionId } : {}),
             })
             .where(eq(rawMessages.id, duplicateRaw.id))
             .run();
         }
+      } else if (shouldBackfillSubId) {
+        tx.update(rawMessages)
+          .set({ subscriptionId: msg.subscriptionId })
+          .where(eq(rawMessages.id, duplicateRaw.id))
+          .run();
       }
       if (
         (duplicateRaw.bucket === 'personal' || duplicateRaw.bucket === 'promo') &&
@@ -309,6 +319,7 @@ export async function insertRawMessageAndTransaction(
             ? !isWithinMinutes(msg.receivedAt, appConfig.parser.otpExpirationMinutes)
             : false,
         systemSmsId: msg.systemSmsId ?? null,
+        subscriptionId: msg.subscriptionId ?? null,
         fingerprint,
       })
       .returning({ id: rawMessages.id })
@@ -521,6 +532,7 @@ export async function insertOutboundMessage(params: {
   deliveryStatus?: 'sending' | 'sent' | 'delivered' | 'failed';
   receivedAt?: number;
   systemSmsId?: string | null;
+  subscriptionId?: number | null;
 }): Promise<number> {
   await ensureBaseSeeds();
   const receivedAt = params.receivedAt ?? Date.now();
@@ -554,6 +566,7 @@ export async function insertOutboundMessage(params: {
       billDueDate: null,
       isArchived: false,
       systemSmsId: params.systemSmsId ?? null,
+      subscriptionId: params.subscriptionId ?? null,
       fingerprint,
     })
     .returning({ id: rawMessages.id });

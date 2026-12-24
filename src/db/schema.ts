@@ -54,6 +54,7 @@ export const rawMessages = sqliteTable(
     isArchived: integer('is_archived', { mode: 'boolean' }).notNull().default(false),
     isStarred: integer('is_starred', { mode: 'boolean' }).notNull().default(false),
     systemSmsId: text('system_sms_id'),
+    subscriptionId: integer('subscription_id'),
     fingerprint: text('fingerprint').unique(),
   },
   (table) => [

@@ -1579,6 +1579,7 @@ export interface GroupedThreadRowInput {
   isArchived: boolean;
   isStarred?: boolean;
   systemSmsId: string | null;
+  subscriptionId?: number | null;
   fingerprint: string | null;
   messageCount: number;
   unreadCount: number;
@@ -1639,6 +1640,7 @@ export function mergeGroupedThreadRows(
       isArchived: Boolean(row.isArchived),
       isStarred: Boolean(row.isStarred),
       systemSmsId: row.systemSmsId,
+      subscriptionId: row.subscriptionId ?? null,
       fingerprint: row.fingerprint,
     };
 
@@ -1844,6 +1846,7 @@ export function useLiveConversationThreads(
         isArchived: rawMessages.isArchived,
         isStarred: rawMessages.isStarred,
         systemSmsId: rawMessages.systemSmsId,
+        subscriptionId: rawMessages.subscriptionId,
         fingerprint: rawMessages.fingerprint,
         messageCount: sql<number>`count(*)`,
         unreadCount: sql<number>`coalesce(sum(case when ${rawMessages.isRead} = 0 then 1 else 0 end), 0)`,
@@ -1953,6 +1956,7 @@ export interface ChatThreadMessageItem {
   otpCode: string | null;
   isRead: boolean;
   isStarred: boolean;
+  subscriptionId: number | null;
   timeLabel: string;
 }
 
@@ -1988,6 +1992,7 @@ interface RawChatThreadProjectedRow {
   otpCode: string | null;
   isRead: boolean;
   isStarred: boolean;
+  subscriptionId?: number | null;
 }
 
 interface ChatThreadCacheEntry {
@@ -2046,7 +2051,8 @@ export function reconcileChatThreadRows(
       prev.otpCode === item.otpCode &&
       prev.direction === item.direction &&
       prev.isRead === item.isRead &&
-      prev.isStarred === item.isStarred
+      prev.isStarred === item.isStarred &&
+      prev.subscriptionId === item.subscriptionId
     ) {
       if (prevItems[idx] !== prev) anyChanged = true;
       return prev;
@@ -2075,6 +2081,7 @@ export function formatChatThreadRows(
     otpCode: r.otpCode,
     isRead: r.isRead,
     isStarred: Boolean(r.isStarred),
+    subscriptionId: r.subscriptionId ?? null,
     timeLabel: formatTimeOnly(r.receivedAt),
   }));
   return {
@@ -2101,6 +2108,7 @@ async function queryChatThreadRows(
       otpCode: rawMessages.otpCode,
       isRead: rawMessages.isRead,
       isStarred: rawMessages.isStarred,
+      subscriptionId: rawMessages.subscriptionId,
     })
     .from(rawMessages)
     .where(where)

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { useAppStore } from '@/store';
 import { appConfig } from '@/config';
+import { useAppStore } from '@/store';
 
 import {
   getAvailableSimCards,
@@ -48,6 +48,26 @@ export function formatSimBadgeLabel(
     return `${sim.slotIndex} · ${shortCarrier}`;
   }
   return `SIM ${sim.slotIndex}`;
+}
+
+export function formatSimOperatorLabel(sim: SimCardInfo): string {
+  const shortCarrier = (sim.carrierName || sim.displayName || '')
+    .trim()
+    .split(/[\s\-_]+/)[0]
+    ?.slice(0, appConfig.ui.simCarrierLabelMaxLength);
+  return shortCarrier || `SIM ${sim.slotIndex}`;
+}
+
+export function buildSimLabelMap(
+  sims: SimCardInfo[],
+  _hasPermission: boolean
+): Record<number, string> {
+  if (sims.length <= 1) return {};
+  const map: Record<number, string> = {};
+  for (const sim of sims) {
+    map[sim.subscriptionId] = formatSimOperatorLabel(sim);
+  }
+  return map;
 }
 
 export function useSimCards() {

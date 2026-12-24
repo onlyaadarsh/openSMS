@@ -1,10 +1,10 @@
 import { ChatThreadMessageItem } from "@/db";
 import { TIME_META_TEXT_STYLE } from "@/shared/constants";
+import { useTheme } from "@/theme";
 import { splitMessageLinks } from "@/utils/messageLinks";
 import { Check, Copy, Star } from "lucide-react-native";
 import { memo } from "react";
 import { Alert, Image, Linking, Pressable, Text, View } from "react-native";
-import { useTheme } from "@/theme";
 import { AppText } from "../ui";
 
 interface ChatMessageBubbleProps {
@@ -13,6 +13,7 @@ interface ChatMessageBubbleProps {
     selectMode: boolean;
     isSelected: boolean;
     showDeliveryStatus: boolean;
+    simLabel?: string | null;
     primaryColor: string;
     positiveColor: string;
     onPrimaryColor: string;
@@ -27,6 +28,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
     selectMode,
     isSelected,
     showDeliveryStatus,
+    simLabel,
     primaryColor,
     positiveColor,
     onPrimaryColor,
@@ -46,8 +48,8 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
                 ? '#173E8A'
                 : '#BFDBFE'
             : theme.isDark
-              ? '#60A5FA'
-              : '#2563EB';
+                ? '#60A5FA'
+                : '#2563EB';
 
     const openMessageLink = (url: string) => {
         Linking.openURL(url).catch((error: unknown) => {
@@ -112,10 +114,10 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
                                         style={
                                             href && !selectMode
                                                 ? {
-                                                      color: linkColor,
-                                                      fontWeight: '600',
-                                                      textDecorationLine: 'underline',
-                                                  }
+                                                    color: linkColor,
+                                                    fontWeight: '600',
+                                                    textDecorationLine: 'underline',
+                                                }
                                                 : undefined
                                         }>
                                         {segment.text}
@@ -148,6 +150,11 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
                     <AppText variant="caption" colorRole="muted" style={TIME_META_TEXT_STYLE}>
                         {item.timeLabel}
                     </AppText>
+                    {simLabel ? (
+                        <AppText variant="caption" colorRole="muted" style={TIME_META_TEXT_STYLE}>
+                            · {simLabel}
+                        </AppText>
+                    ) : null}
                     {isOutbound && (isSending || isFailed || showDeliveryStatus) ? (
                         <AppText
                             variant="caption"
